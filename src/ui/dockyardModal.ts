@@ -5,6 +5,7 @@ import { rank } from '../data/ranks';
 import { Rng } from '../core/rng';
 import { FLYING_DUTIES } from '../core/types';
 import { DUTIES_BY_ID, typeSuitability } from '../data/aircraft';
+import { squadronFor } from '../data/names';
 import {
   AIRCRAFT_CAPACITY,
   aircraftCapacityUsed,
@@ -184,7 +185,7 @@ export class DockyardModal {
       if (owned > 0) ct.appendChild(span('badge', tf('{n} IN WING', { n: owned })));
       if (onOrder > 0) ct.appendChild(span('badge gold', tf('{n} ON ORDER', { n: onOrder })));
       append(card, ct);
-      append(card, artElement(def.id, 'plan-art small'));
+      append(card, artElement(def.id, 'plan-art small', squadronFor(def.id, def.role)));
 
       append(
         card,

@@ -24,8 +24,9 @@ npm run balance    # objective cover each mission achieves, for tuning
 npm run balance:deployment   # what naive and careful players achieve in 30 days
 ```
 
-Open `/dev/art.html` on the dev server for an art sheet of every airframe
-sprite, spread and folded, at 1× and 4×.
+Open `/dev/art.html` on the dev server for the art sheet: every airframe
+parked, folded and flying, sailors in every pose and outfit, and the
+portraits in every mood.
 
 `npm run verify` needs the preview server running (`npm run preview`). It drives
 the real UI in Chromium — starts a campaign, walks the decks, opens a room, jumps
@@ -167,9 +168,9 @@ heads — a separate corps of senior officers, not the ship's company
 - Officers join or leave only alongside, from candidates refreshed at each
   return to port.
 
-Officers have their own 48x48 portraits: the combination cover with gold on
-the visor for commanders and captains, ribbons and warfare devices, leather
-flight jackets and aviator glasses for the aviators, a backlight in the
+Officers sit for the same painter as the crew, in the combination cover with
+gold on the visor for commanders and captains, ribbons on khaki, leather
+flight jackets and aviator glasses for the aviators, against a wall in the
 department's colour.
 
 ### Operations that play their own way
@@ -618,8 +619,10 @@ src/
     deckView.ts    Camera, deck renderer, live crew movement, hit testing
     miniMap.ts     The CARRIER OVERVIEW panel
     deckArt.ts     Pixel-art deck layers, furniture, flight deck, sea
-    pixelArt.ts    Airframe blueprints, rasterised and shaded
-    sprites.ts     Crew sprites
+    pixelKit.ts    Tone ramps, the pixel grid, drawing at every zoom
+    pixelArt.ts    Airframe blueprints, lit as a relief and marked
+    look.ts        What each person looks like, from their id
+    sprites.ts     Sailors: facings, walk, work, outfits
     aircraftArt.ts Airframe pictures for the panels
     flightShow.ts  The day's flying, replayed on the flight deck
     portrait.ts    Crew and officer photographs
@@ -695,10 +698,13 @@ the same session. There is a regression test for this.
 
 ## Art
 
-Everything is pixel art at one density: **one art pixel per world pixel**,
-eight per tile. Decks, furniture, airframes and crew share it, so the ship
-reads as one picture. Whole-number zoom steps keep pixels square; below 1:1
-the renderer smooths instead of dropping pixels.
+Everything is pixel art. The ship — decks, furniture, sea — is drawn at **one
+art pixel per world pixel**, eight per tile. Aircraft and sailors are drawn at
+**two**, which is what leaves room for a face or a side number. Each of their
+sprites also carries a reduced copy at the ship's density with its outline
+redrawn, used when the whole deck is in view (`render/pixelKit.ts`).
+Whole-number zoom steps keep pixels square; below 1:1 the renderer smooths
+instead of dropping pixels.
 
 - **Decks** (`render/deckArt.ts`) are painted once per deck into an
   offscreen canvas and blitted: hull plating, bulkheads, doors onto the
@@ -712,23 +718,31 @@ the renderer smooths instead of dropping pixels.
 - **The sea.** The flight deck sits on animated water: a wake and bow wave
   under way, a pier with mooring lines alongside. Interior decks stay a
   cutaway on the dark page, with the decks above and below ghosted.
-- **Airframes** (`render/pixelArt.ts`) are blueprints in metres, rasterised
-  and shaded by rule — light from the top-left, one-pixel outline, contact
-  shadows — with a folded-wing variant for the hangar and squadron colours
-  on the fins. All eight types have art; the panels show the same sprite at
-  an integer scale.
-- **Crew** wear their trade's jersey on the flight deck (yellow directors,
-  blue handlers, red ordnance, purple fuel, brown plane captains, green
-  maintenance, white safety); below decks the vest shows what they are
-  doing.
+- **Airframes** (`render/pixelArt.ts`) are blueprints in metres whose parts
+  also have a height. The rasteriser lights them as a relief from the
+  top-left in six-tone ramps, so fuselages turn and fins throw shadows on the
+  wing, then adds panel lines, the national insignia, navigation lights, the
+  side number, and the squadron's colours on the fins and spine. Three poses:
+  parked, folded for the hangar, and flying, where rotors and propellers
+  become turning discs and jets light their burners. All nine types have
+  art; the panels show the same sprite, number included, at a whole-number
+  scale.
+- **Crew** (`render/sprites.ts`) have the face, skin and hair of their file
+  photo (`render/look.ts`), walk in four steps facing where they go, and work
+  at their post. On the flight deck they wear their trade's jersey, float
+  coat and cranial (yellow directors with their wands, blue handlers, red
+  ordnance, purple fuel, brown plane captains, green maintenance, white
+  safety); below decks they wear their own uniform, the vest shows what they
+  are doing and the cap their trade. Off watch, the cap comes off.
 - **Personnel photographs** (`render/portrait.ts`): every crew member has a
-  32x32 file photo generated from their id, so a face never changes
+  48x48 file photo generated from their id, so a face never changes
   between sessions. Uniform follows the job (khaki for chiefs and officers
-  with collar devices, flight suits for aircrew, jersey and cranial for the
-  deck trades, coveralls otherwise). The expression is live: rested and
-  happy, hooded eyes when exhausted, a frown when morale is low, a dressing
-  when injured. Shown in the crew file, the roster, the pickers and on
-  event cards, where it links to the file.
+  with collar devices, flight suits for aircrew, jersey, float coat and
+  cranial for the deck trades, coveralls otherwise). The expression is live:
+  rested and happy, hooded eyes when exhausted, a frown when morale is low, a
+  dressing when injured. Lists show a 32x32 close-up of the same picture,
+  cropped rather than shrunk. Shown in the crew file, the roster, the pickers
+  and on event cards, where it links to the file.
 
 The earlier hand-drawn illustrations in `pixel-art/` and `public/aircraft/`
 are no longer used by the game.

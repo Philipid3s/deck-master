@@ -6,8 +6,10 @@ import { aircraftType } from '../data/aircraft';
 import { aircraftReadiness, isMissionCapable } from '../core/aircraft';
 import { hashString } from '../core/rng';
 import { PAL, rgba } from './palette';
-import { crewSprite } from './sprites';
+import { sailorSprite, type Facing, type Outfit, type SailorFrame } from './sprites';
 import { bakedAircraft } from './pixelArt';
+import { lookFor, UNIFORM } from './look';
+import { DENSITY, drawArt, mixHex } from './pixelKit';
 import { deckLayer, oceanTile, type DeckLayer } from './deckArt';
 import { t } from '../i18n';
 
@@ -29,6 +31,7 @@ interface Actor {
   frameTimer: number;
   speed: number;
   targetKey: string;
+  facing: Facing;
 }
 
 /**
@@ -266,7 +269,7 @@ export class DeckView {
     let best: { id: string; d: number } | null = null;
     for (const [crewId, actor] of this.actors) {
       if (actor.deck !== this.deckIndex) continue;
-      const d = Math.hypot(actor.x - w.x, actor.y + 0.4 - w.y);
+      const d = Math.hypot(actor.x - w.x, actor.y - 0.55 - w.y);
       if (d < 1.1 && (!best || d < best.d)) best = { id: crewId, d };
     }
     if (best) return { kind: 'crew', id: best.id };
@@ -387,6 +390,7 @@ export class DeckView {
           // Speed varies a little per person so crowds do not march in lockstep.
           speed: 2.0 + (hashString(crew.id) % 100) / 90,
           targetKey: '',
+          facing: 'front',
         };
         this.actors.set(crew.id, actor);
       }
@@ -427,20 +431,27 @@ export class DeckView {
           actor.x += (dx / dist) * step;
           actor.y += (dy / dist) * step;
           actor.frameTimer += dt;
-          if (actor.frameTimer > 0.18) {
+          if (actor.frameTimer > 0.13) {
             actor.frameTimer = 0;
-            actor.frame = (actor.frame + 1) % 2;
+            actor.frame = (actor.frame + 1) % 4;
           }
+          if (Math.abs(dx) > Math.abs(dy)) actor.facing = dx > 0 ? 'right' : 'left';
+          else actor.facing = dy > 0 ? 'front' : 'back';
         }
         // Keep the authoritative record in step with where they ended up.
         crew.loc.deck = actor.deck;
         crew.loc.x = Math.round(actor.x - 0.5);
         crew.loc.y = Math.round(actor.y - 0.5);
       } else {
-        // Idle shuffle so working spaces never look frozen.
-        const wobble = Math.sin(this.pulse * 1.4 + hashString(crew.id) % 10) * 0.03;
-        actor.y = station.y + wobble;
-        actor.frame = 0;
+        // At their post: each keeps the way they face, and working people
+        // work. Everyone on a beat of their own, so a space never looks frozen
+        // and never moves in step.
+        const h = hashString(crew.id);
+        actor.y = station.y;
+        actor.facing = (['front', 'right', 'left', 'front', 'back'] as const)[h % 5]!;
+        const busy = crew.health === 'healthy' && crew.status !== 'resting' && crew.status !== 'leave';
+        const beat = Math.floor(this.pulse * 1.6 + (h % 17) * 0.37);
+        actor.frame = busy && beat % 5 < 3 ? 4 + (beat % 2) : 1;
       }
     }
   }
@@ -507,7 +518,7 @@ export class DeckView {
     this.drawRadars(ctx, layer);
     if (this.deckIndex === 1) this.drawLifts(ctx);
     if (this.show && this.deckIndex === 1) {
-      this.show.draw(ctx, TILE * this.zoom);
+      this.show.draw(ctx, TILE * this.zoom, this.zoom * this.dpr);
     } else {
       for (const room of deck.rooms) this.drawRoomLabel(ctx, room);
       this.drawHighlights(ctx, deck.rooms);
@@ -591,16 +602,16 @@ export class DeckView {
     }
 
     // Folded below, spreading the wings as it comes up into the light.
-    const baked = bakedAircraft(a.typeId, rise < 0.6, a.squadron);
+    const baked = bakedAircraft(a.typeId, rise < 0.6 ? 'folded' : 'spread', a.squadron, a.tail);
     const scale = 0.72 + 0.28 * rise;
     const dw = w * scale;
     const dh = h * scale;
     ctx.save();
     ctx.globalAlpha = 0.35 + 0.65 * rise;
-    ctx.drawImage(baked.shadow, x - dw / 2 + 0.3 * rise, y - dh / 2 + 0.45 * rise, dw, dh);
+    drawArt(ctx, baked.shadow, x - dw / 2 + 0.3 * rise, y - dh / 2 + 0.45 * rise, dw, dh, this.zoom * this.dpr * scale);
     ctx.globalAlpha = 1;
     ctx.filter = rise < 1 ? `brightness(${0.45 + 0.55 * rise})` : 'none';
-    ctx.drawImage(baked.sprite, x - dw / 2, y - dh / 2, dw, dh);
+    drawArt(ctx, baked, x - dw / 2, y - dh / 2, dw, dh, this.zoom * this.dpr * scale);
     ctx.filter = 'none';
     ctx.restore();
 
@@ -904,17 +915,16 @@ export class DeckView {
       const type = aircraftType(a.typeId);
       // Wings folded below decks, spread on the flight deck.
       const folded = a.deck === 2;
-      const baked = bakedAircraft(a.typeId, folded, a.squadron);
+      const baked = bakedAircraft(a.typeId, folded ? 'folded' : 'spread', a.squadron, a.tail);
       const w = type.size.w;
       const h = type.size.h;
+      const scale = this.zoom * this.dpr;
 
       ctx.save();
-      ctx.imageSmoothingEnabled = this.zoom < 1;
       ctx.globalAlpha = 0.4;
-      ctx.drawImage(baked.shadow, a.x + 0.3, a.y + 0.45, w, h);
+      drawArt(ctx, baked.shadow, a.x + 0.3, a.y + 0.45, w, h, scale);
       ctx.globalAlpha = 1;
-      ctx.drawImage(baked.sprite, a.x, a.y, w, h);
-      ctx.imageSmoothingEnabled = false;
+      drawArt(ctx, baked, a.x, a.y, w, h, scale);
 
       // Status chip: green ready, amber in maintenance, red damaged.
       const ready = isMissionCapable(a);
@@ -947,24 +957,24 @@ export class DeckView {
   private drawActors(ctx: CanvasRenderingContext2D): void {
     const px = Math.max(2, TILE * this.zoom);
     const onFlightDeck = this.deckIndex === 1;
-    for (const crew of this.state.crew) {
-      const actor = this.actors.get(crew.id);
-      if (!actor || actor.deck !== this.deckIndex) continue;
-
-      // On the flight deck everyone wears their trade's jersey and cranial,
-      // as on the real ship; below decks the vest shows what they are doing.
-      const spec = SPECIALTIES[crew.primary];
-      const jersey = onFlightDeck ? deckJersey(crew.primary) : null;
-      const frames = crewSprite(jersey ?? spec.color, jersey ?? statusVest(crew));
-      const sprite = frames[actor.frame] ?? frames[0]!;
-
-      const w = sprite.width / TILE;
-      const h = sprite.height / TILE;
+    // Nearest last, so someone standing in front covers who is behind.
+    const here = this.state.crew
+      .map((crew) => ({ crew, actor: this.actors.get(crew.id) }))
+      .filter((p): p is { crew: CrewMember; actor: Actor } => p.actor?.deck === this.deckIndex)
+      .sort((p, q) => p.actor.y - q.actor.y);
+    for (const { crew, actor } of here) {
+      const art = sailorSprite(lookFor(crew), outfitFor(crew, onFlightDeck), actor.facing, actor.frame as SailorFrame);
+      const unit = TILE * DENSITY;
+      const w = art.hi.width / unit;
+      const h = art.hi.height / unit;
+      // On whole art pixels, so a figure does not shimmer as it walks.
+      const x = Math.round((actor.x - w / 2) * unit) / unit;
+      const y = Math.round((actor.y - h) * unit) / unit;
 
       ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.fillRect(actor.x - w / 2 + 1 / TILE, actor.y - 1 / TILE, w, 2 / TILE);
-      ctx.drawImage(sprite, actor.x - w / 2, actor.y - h, w, h);
+      ctx.fillRect(x + 3 / unit, y + h - 2 / unit, w - 4 / unit, 3 / unit);
+      drawArt(ctx, art, x, y, w, h, this.zoom * this.dpr);
 
       // Spotlighted crew get a ring so the roster jump lands visibly.
       if (this.spotlightCrewId === crew.id) {
@@ -1067,6 +1077,42 @@ function deckJersey(specialty: SpecialtyId): string {
     default:
       return '#4f9a3c'; // green: catapult, arresting gear, maintenance
   }
+}
+
+/**
+ * What someone wears on this deck. On the flight deck everyone is in their
+ * trade's jersey, float coat and cranial, as on the real ship. Below, they
+ * wear their own uniform: the vest shows what they are doing, per the status
+ * legend, and the cap their trade. Off watch, the cap comes off.
+ */
+function outfitFor(crew: CrewMember, onFlightDeck: boolean): Outfit {
+  const bandage = crew.health === 'injured' || crew.health === 'hospitalized';
+  if (onFlightDeck) {
+    const jersey = deckJersey(crew.primary);
+    return {
+      head: 'cranial',
+      headColor: jersey,
+      vest: jersey,
+      sleeve: mixHex(jersey, '#10142a', 0.14),
+      trousers: crew.primary === 'pilot' || crew.primary === 'aircrew' ? UNIFORM.flightsuit : '#2e3c5c',
+      tape: true,
+      wands: crew.primary === 'handling',
+      bandage,
+    };
+  }
+  const look = lookFor(crew);
+  const cloth = look.uniform === 'jersey' ? UNIFORM.coverall : UNIFORM[look.uniform];
+  const offWatch = crew.status === 'resting' || crew.status === 'leave' || bandage;
+  return {
+    head: offWatch ? 'bare' : 'cap',
+    headColor: SPECIALTIES[crew.primary].color,
+    vest: statusVest(crew),
+    sleeve: cloth,
+    trousers: mixHex(cloth, '#10142a', 0.12),
+    tape: false,
+    wands: false,
+    bandage,
+  };
 }
 
 /** Vest colour encodes what the person is doing, per the status legend. */

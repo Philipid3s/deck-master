@@ -9,11 +9,16 @@ import { aircraftDataUrl } from './pixelArt';
  * looks identical on the deck, in its context panel, in the crew chart and
  * on its procurement card, and every type has a picture.
  */
-export function artElement(typeId: string, className = 'plan-art'): HTMLImageElement | null {
+export function artElement(
+  typeId: string,
+  className = 'plan-art',
+  squadron?: string,
+  number?: string,
+): HTMLImageElement | null {
   const small = className.includes('small');
   const img = document.createElement('img');
   img.className = className;
-  img.src = aircraftDataUrl(typeId, small ? 2 : 3);
+  img.src = aircraftDataUrl(typeId, small ? 1 : 2, squadron, number);
   img.alt = aircraftType(typeId).name;
   return img;
 }

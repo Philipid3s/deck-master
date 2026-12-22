@@ -1,6 +1,9 @@
 /** Dev-only art sheet: every baked sprite at 1x and 4x, for iterating on the art. */
 import { bakedAircraft } from '../src/render/pixelArt';
 import { AIRCRAFT_TYPES } from '../src/data/aircraft';
+import { sailorSprite, type Facing, type Outfit, type SailorFrame } from '../src/render/sprites';
+import { lookFor, UNIFORM } from '../src/render/look';
+import { squadronFor } from '../src/data/names';
 
 const host = document.getElementById('aircraft')!;
 const SCALE = 4;
@@ -30,12 +33,55 @@ function show(parent: HTMLElement, src: HTMLCanvasElement, label: string, scale:
 for (const type of AIRCRAFT_TYPES) {
   const row = document.createElement('div');
   row.className = 'row';
-  for (const folded of [false, true]) {
-    const b = bakedAircraft(type.id, folded, 'VFA-14');
-    show(row, b.sprite, `${type.id}${folded ? ' folded' : ''}`, 1, b.shadow);
-    show(row, b.sprite, `${type.id}${folded ? ' folded' : ''} x4`, SCALE, b.shadow);
+  const squadron = squadronFor(type.id, type.role);
+  const number = String(type.modexBase + 4);
+  for (const pose of ['spread', 'folded', 'flying'] as const) {
+    const b = bakedAircraft(type.id, pose, squadron, number);
+    show(row, b.lo, '1x', 1, b.shadow.lo);
+    show(row, b.hi, `${type.id} ${pose}`, SCALE, b.shadow.hi);
   }
   host.append(row);
+}
+
+// Sailors: every facing and frame for a few of the company, on deck and below.
+{
+  const props = document.getElementById('props')!;
+  const people = newCampaign(4242).crew;
+  const facings: Facing[] = ['front', 'right', 'back', 'left'];
+  const wear: [string, Partial<Outfit>][] = [
+    ['yellow', { head: 'cranial', headColor: '#e2c23a', vest: '#e2c23a', sleeve: '#c4a838', tape: true, wands: true }],
+    ['green', { head: 'cranial', headColor: '#4f9a3c', vest: '#4f9a3c', sleeve: '#47883a', tape: true }],
+    ['white', { head: 'cranial', headColor: '#e8e8e8', vest: '#e8e8e8', sleeve: '#c8c9ce', tape: true }],
+    ['working', { vest: '#5b9831' }],
+    ['training', { vest: '#3d7cc9', headColor: '#d98d4f' }],
+    ['khaki', { vest: '#5b9831', sleeve: UNIFORM.khaki, trousers: UNIFORM.khaki, headColor: '#c0453f' }],
+    ['off watch', { head: 'bare', vest: '#6b7681' }],
+    ['injured', { head: 'bare', vest: '#c0392b', bandage: true }],
+  ];
+  wear.forEach(([label, patch], i) => {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    const c = document.createElement('canvas');
+    const k = 4;
+    c.width = 6 * 18 * k;
+    c.height = 4 * 22 * k;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = i < 3 ? '#4b4b4e' : '#39424b';
+    ctx.fillRect(0, 0, c.width, c.height);
+    const outfit: Outfit = { head: 'cap', headColor: '#4fb3d9', vest: '#5b9831', sleeve: UNIFORM.coverall, trousers: '#2f476c', tape: false, wands: false, bandage: false, ...patch };
+    facings.forEach((facing, row) => {
+      for (let f = 0; f < 6; f++) {
+        const look = lookFor(people[(i * 11 + row * 7) % people.length]!);
+        const art = sailorSprite(look, outfit, facing, f as SailorFrame);
+        ctx.drawImage(art.hi, (f * 18 + 1) * k, (row * 22 + 1) * k, art.hi.width * k, art.hi.height * k);
+      }
+    });
+    const l = document.createElement('div');
+    l.textContent = label;
+    cell.append(c, l);
+    props.append(cell);
+  });
 }
 
 (window as unknown as { artReady: boolean }).artReady = true;

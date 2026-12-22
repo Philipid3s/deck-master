@@ -83,7 +83,7 @@ export class AircrewPickerModal {
     const factor = crewFactor(state, a);
 
     append(this.modal.body, sectionTitle('CREW CHART'));
-    append(this.modal.body, artElement(a.typeId));
+    append(this.modal.body, artElement(a.typeId, 'plan-art', a.squadron, a.tail));
     append(
       this.modal.body,
       note(

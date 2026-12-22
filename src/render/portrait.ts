@@ -1,516 +1,701 @@
-import type { CrewMember, SpecialtyId } from '../core/types';
+import type { CrewMember } from '../core/types';
 import { hashString } from '../core/rng';
-import { DEPARTMENTS } from '../data/specialties';
 import { presentsFeminine } from '../data/names';
+import { EYES, GREY, HAIR, lookFor, picker, SKIN, UNIFORM, type HairStyle, type Look } from './look';
+import { makeCanvas, mixHex, PixelGrid, plot, ramp } from './pixelKit';
 
 /**
- * Personnel file photographs, as 32x32 pixel art.
+ * Photographs, as 48x48 pixel art: the ship's company in their personnel
+ * files and the officers of the council.
  *
- * Every face is generated from the crew member's id, so the same person
- * always looks the same and nobody needs an asset. What they wear follows
- * what they do: khaki for chiefs and officers, flight suits for aircrew,
- * the flight deck's coloured jersey and cranial for the deck trades,
- * coveralls for everyone else. Collar devices show the rank.
+ * Every face is generated from the person's id, so the same person always
+ * looks the same and nobody needs an asset. What they wear follows what they
+ * do: khaki for chiefs and officers, flight suits for aircrew, the flight
+ * deck's coloured jersey, float coat and cranial for the deck trades,
+ * coveralls for everyone else, and the leather jacket for the council's
+ * aviators.
  *
- * The expression is the one part that changes: a rested, happy sailor
- * smiles; an exhausted one has hooded eyes and shadows; a miserable one
- * frowns; an injured one wears a dressing. The photo is a readout too.
+ * The expression is the one part that changes. In the files it follows
+ * morale, fatigue and health; around the council table it is what the
+ * officer thinks of the captain. The photo is a readout too.
  */
 
-const SIZE = 32;
-
-type Px = string | null;
-
-const SKIN = ['#f3cfb1', '#e6b48c', '#cf9366', '#ad7247', '#86552f', '#5f3a21'];
-const HAIR = ['#1b1714', '#3a2617', '#5c3a1f', '#8a5a2b', '#b07a3a', '#d6b56b', '#7d3420'];
-const GREY = '#9a9590';
-
-const OUTLINE = '#11161c';
-
-/** Flight deck jerseys, matching the deck view. */
-const JERSEY: Partial<Record<SpecialtyId, string>> = {
-  handling: '#e2c23a',
-  tractor: '#3d6fd1',
-  weapons: '#c0392b',
-  damagecontrol: '#c0392b',
-  flightops: '#4f9a3c',
-};
-
-function shade(hex: string, t: number): string {
-  const h = hex.replace('#', '');
-  const ch = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const out = ch.map((v) => Math.round(t >= 0 ? v + (255 - v) * t : v * (1 + t)));
-  return `#${out.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('')}`;
-}
-
-/** A small deterministic generator seeded from the crew id. */
-function picker(seed: number): (n: number) => number {
-  let s = seed >>> 0 || 1;
-  return (n: number) => {
-    s ^= s << 13;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    return (s >>> 0) % n;
-  };
-}
+const SIZE = 48;
+const CX = 24;
+const OUTLINE = '#10151d';
 
 type Mood = 'happy' | 'neutral' | 'low';
 
-interface Look {
-  skin: string;
-  hair: string;
-  feminine: boolean;
-  /** 0 narrow .. 2 wide. */
-  face: number;
-  hairStyle: 'buzz' | 'crop' | 'tight' | 'bald' | 'curly' | 'bun' | 'bob' | 'pixie';
-  mustache: boolean;
-  glasses: boolean;
-  headwear: 'none' | 'cranial' | 'cap';
-  uniform: 'khaki' | 'flightsuit' | 'jersey' | 'coverall';
-  jersey: string;
-  rank: number;
-  dept: string;
+interface Expression {
+  mood: Mood;
+  tired: boolean;
+  /** One brow up: an officer who is not convinced. */
+  doubt: boolean;
+  bandage: boolean;
+  pale: boolean;
 }
 
-function lookFor(crew: CrewMember): Look {
-  const pick = picker(hashString(crew.id + '|face'));
-  const feminine = presentsFeminine(crew.name.split(' ')[0] ?? '');
-  // Grey comes with seniority, more often than not.
-  const greying = crew.rank >= 5 ? pick(3) === 0 : crew.rank >= 4 ? pick(6) === 0 : false;
-  const hair = greying ? GREY : HAIR[pick(HAIR.length)]!;
-  const hairStyle = feminine
-    ? (['bun', 'bun', 'bob', 'pixie'] as const)[pick(4)]!
-    : (['buzz', 'crop', 'tight', 'crop', 'curly', 'bald'] as const)[pick(crew.rank >= 4 ? 6 : 5)]!;
-
-  const officer = crew.rank >= 6;
-  const chief = crew.rank >= 4;
-  const aircrew = crew.primary === 'pilot' || crew.primary === 'aircrew';
-  const jersey = JERSEY[crew.primary];
-  const uniform: Look['uniform'] = aircrew ? 'flightsuit' : officer || chief ? 'khaki' : jersey ? 'jersey' : 'coverall';
-  const headwear: Look['headwear'] =
-    uniform === 'jersey' ? 'cranial' : uniform === 'coverall' && pick(3) === 0 ? 'cap' : 'none';
-
-  return {
-    skin: SKIN[pick(SKIN.length)]!,
-    hair,
-    feminine,
-    face: pick(3),
-    hairStyle,
-    mustache: !feminine && pick(7) === 0,
-    glasses: pick(8) === 0,
-    headwear,
-    uniform,
-    jersey: jersey ?? '#4f9a3c',
-    rank: crew.rank,
-    dept: DEPARTMENTS[crew.department].color,
-  };
-}
-
-function moodOf(crew: CrewMember): Mood {
-  if (crew.morale >= 66) return 'happy';
-  if (crew.morale < 40) return 'low';
-  return 'neutral';
+interface Extras {
+  /** Aviator glasses instead of ordinary ones. */
+  shades: boolean;
+  ribbons: number;
+  /** Gold leaf on the visor. */
+  leaf: boolean;
+  capTop: string;
 }
 
 // ---------------------------------------------------------------------------
-// Drawing
+// The head
 // ---------------------------------------------------------------------------
 
-class Grid {
-  readonly px: Px[] = new Array(SIZE * SIZE).fill(null);
-  set(x: number, y: number, c: string): void {
-    x = Math.round(x);
-    y = Math.round(y);
-    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return;
-    this.px[y * SIZE + x] = c;
+type Curve = [number, number][];
+
+/** Half-width of the face down its height, brow to chin. */
+const FACES: Record<'m' | 'f', Curve[]> = {
+  m: [
+    [[8, 4], [9, 6.4], [11, 8.3], [14, 9.1], [20, 9.4], [25, 9], [28, 8], [31, 6.2], [33, 4.6], [35, 2.8]],
+    [[8, 4], [9, 6.6], [11, 8.7], [14, 9.6], [20, 10], [25, 9.6], [28, 8.7], [31, 7], [33, 5], [34, 3.4]],
+    [[8, 4.4], [9, 7], [11, 9], [14, 10], [20, 10.4], [26, 10.2], [29, 9.6], [32, 7.8], [34, 5.4]],
+  ],
+  f: [
+    [[8, 4], [9, 6.2], [11, 8], [14, 9], [20, 9.2], [24, 8.6], [27, 7.3], [30, 5.2], [32, 3.6], [33, 2.4]],
+    [[8, 4], [9, 6.4], [11, 8.4], [14, 9.4], [20, 9.7], [25, 9.2], [28, 7.8], [31, 5.4], [33, 3.2]],
+    [[8, 4.2], [9, 6.6], [11, 8.6], [14, 9.6], [20, 10], [25, 9.8], [28, 8.6], [31, 6.2], [33, 3.8]],
+  ],
+};
+
+function along(curve: Curve, y: number): number {
+  if (y < curve[0]![0] || y > curve[curve.length - 1]![0]) return 0;
+  for (let i = 1; i < curve.length; i++) {
+    const [y1, w1] = curve[i]!;
+    const [y0, w0] = curve[i - 1]!;
+    if (y <= y1) return w0 + ((w1 - w0) * (y - y0)) / (y1 - y0);
   }
-  get(x: number, y: number): Px {
-    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return null;
-    return this.px[y * SIZE + x]!;
-  }
-  rect(x: number, y: number, w: number, h: number, c: string): void {
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.set(x + i, y + j, c);
-  }
+  return 0;
 }
 
-const CX = 15.5;
-const CY = 13;
+class Painter {
+  readonly g = new PixelGrid(SIZE, SIZE);
+  private readonly curve: Curve;
+  readonly skin: { dd: string; d: string; m: string; l: string; ll: string };
+  readonly hair: { dd: string; d: string; m: string; l: string };
 
-/** Half-width of the head at a given row, for the face shape. */
-function headHalf(look: Look, y: number): number {
-  const rx = 6.4 + look.face * 0.5;
-  const ry = 7.8;
-  const dy = (y + 0.5 - CY) / ry;
-  if (Math.abs(dy) > 1) return 0;
-  let w = rx * Math.sqrt(1 - dy * dy);
-  // A narrower jaw below the cheekbones.
-  if (y > CY + 2) w -= (y - CY - 2) * 0.32;
-  return w;
-}
-
-function inHead(look: Look, x: number, y: number): boolean {
-  return Math.abs(x + 0.5 - CX) <= headHalf(look, y);
-}
-
-function drawBody(g: Grid, look: Look): void {
-  const base =
-    look.uniform === 'khaki' ? '#b8a06a' : look.uniform === 'flightsuit' ? '#5f6340' : look.uniform === 'jersey' ? look.jersey : '#2f4a6e';
-  const dark = shade(base, -0.3);
-  const light = shade(base, 0.18);
-
-  // Shoulders: a trapezoid widening to the bottom of the frame.
-  for (let y = 22; y < SIZE; y++) {
-    const half = Math.min(14.5, 5 + (y - 22) * 1.6);
-    for (let x = 0; x < SIZE; x++) {
-      const dx = x + 0.5 - CX;
-      if (Math.abs(dx) > half) continue;
-      let c = base;
-      if (dx > half - 2.5) c = dark;
-      else if (dx < -half + 2 && y > 24) c = light;
-      g.set(x, y, c);
-    }
+  constructor(
+    readonly look: Look,
+    readonly face: Expression,
+    readonly extra: Extras,
+  ) {
+    this.curve = FACES[look.feminine ? 'f' : 'm'][look.face]!;
+    const s = face.pale ? mixHex(look.skin, '#b9c4a4', 0.28) : look.skin;
+    this.skin = {
+      dd: mixHex(s, '#34101e', 0.52),
+      d: mixHex(s, '#6e2430', 0.27),
+      m: s,
+      l: mixHex(s, '#fff0c8', 0.24),
+      ll: mixHex(s, '#fff8e4', 0.46),
+    };
+    const h = look.hair;
+    this.hair = { dd: mixHex(h, '#0c0a18', 0.6), d: mixHex(h, '#0c0a18', 0.34), m: h, l: mixHex(h, '#ffe6b0', h === GREY ? 0.45 : 0.26) };
   }
 
-  // Neck.
-  const skinDark = shade(look.skin, -0.22);
-  for (let y = 19; y < 24; y++) {
-    for (let x = 13; x <= 18; x++) g.set(x, y, x >= 17 ? skinDark : look.skin);
-  }
-  // The jaw's shadow on the neck.
-  g.rect(13, 20, 6, 1, shade(look.skin, -0.3));
-
-  switch (look.uniform) {
-    case 'khaki': {
-      // Open collar over a white undershirt.
-      for (let y = 22; y < 27; y++) {
-        const w = Math.max(0, 3 - (y - 22) * 0.6);
-        for (let x = Math.round(CX - w); x <= Math.round(CX + w) - 1; x++) g.set(x, y, '#e8e6e0');
-      }
-      for (let i = 0; i < 4; i++) {
-        g.set(11 + i, 22 + i, dark);
-        g.set(20 - i, 22 + i, dark);
-      }
-      // Collar devices: silver bars for an officer, a gold anchor for a chief.
-      const device = look.rank >= 6 ? '#d7dce0' : '#d9b42a';
-      g.set(10, 24, device);
-      g.set(21, 24, device);
-      if (look.rank >= 6) {
-        g.set(10, 25, device);
-        g.set(21, 25, device);
-        g.set(9, 24, device);
-        g.set(22, 24, device);
-      }
-      // Pocket.
-      g.rect(7, 27, 4, 3, dark);
-      g.rect(21, 27, 4, 3, dark);
-      break;
-    }
-    case 'flightsuit': {
-      g.rect(15, 23, 1, 9, dark);
-      g.set(13, 23, dark);
-      g.set(18, 23, dark);
-      // Squadron patch and name tag.
-      g.rect(7, 26, 4, 3, look.dept);
-      g.rect(20, 26, 5, 2, '#2a2620');
-      g.rect(21, 26, 3, 1, '#d6d0c0');
-      break;
-    }
-    case 'jersey': {
-      g.rect(13, 22, 6, 1, dark);
-      // Float-coat collar and the reflective tape.
-      g.rect(3, 29, 26, 1, '#e8e8e8');
-      break;
-    }
-    case 'coverall': {
-      g.rect(15, 23, 1, 9, dark);
-      g.rect(20, 26, 5, 2, '#d6d0c0');
-      g.rect(7, 26, 4, 1, '#1d2a3c');
-      break;
-    }
-  }
-}
-
-function drawHead(g: Grid, look: Look, crew: CrewMember, mood: Mood): void {
-  const skin = look.skin;
-  const skinDark = shade(skin, -0.2);
-  const skinLight = shade(skin, 0.12);
-
-  // Ears first, so the head overlaps them.
-  for (const side of [-1, 1]) {
-    const ex = Math.round(CX + side * (headHalf(look, 13) + 0.2) - 0.5);
-    g.set(ex, 12, side > 0 ? skinDark : skin);
-    g.set(ex, 13, side > 0 ? skinDark : skin);
-    g.set(ex, 14, skinDark);
+  half(y: number): number {
+    return along(this.curve, y);
   }
 
-  for (let y = 5; y < 21; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      if (!inHead(look, x, y)) continue;
-      const dx = x + 0.5 - CX;
-      let c = skin;
-      if (dx > headHalf(look, y) - 2) c = skinDark;
-      else if (dx < -headHalf(look, y) + 2 && y < 14) c = skinLight;
-      g.set(x, y, c);
-    }
-  }
-
-  const tired = crew.fatigue >= 65;
-  const eyeY = 13;
-  const lx = 13;
-  const rx = 19;
-
-  // Brows.
-  const brow = look.hair === GREY ? '#6f6a66' : shade(look.hair, -0.1);
-  const browY = eyeY - 3;
-  g.rect(lx - 1, browY, 3, 1, brow);
-  g.rect(rx - 1, browY, 3, 1, brow);
-  if (mood === 'low') {
-    g.set(lx + 1, browY - 1, brow);
-    g.set(rx - 1, browY - 1, brow);
-  }
-
-  // Eyes: white and pupil, hooded when exhausted.
-  if (tired) {
-    g.rect(lx - 1, eyeY, 2, 1, '#2a2020');
-    g.rect(rx - 1, eyeY, 2, 1, '#2a2020');
-    g.rect(lx - 1, eyeY + 1, 2, 1, shade(skin, -0.32));
-    g.rect(rx - 1, eyeY + 1, 2, 1, shade(skin, -0.32));
-  } else {
-    for (const ex of [lx, rx]) {
-      g.set(ex - 1, eyeY, '#f1f1ee');
-      g.set(ex, eyeY, '#1d1a1a');
-      g.set(ex - 1, eyeY - 1, shade(skin, -0.35));
-      g.set(ex, eyeY - 1, shade(skin, -0.35));
-    }
-  }
-
-  // Nose: a shadow on the side away from the light.
-  g.set(16, 15, skinDark);
-  g.set(16, 16, shade(skin, -0.3));
-
-  // Mouth follows morale.
-  const lip = shade(skin, -0.55);
-  const lower = shade(skin, -0.18);
-  if (mood === 'happy') {
-    g.rect(14, 18, 4, 1, lip);
-    g.rect(15, 18, 2, 1, '#efece6');
-    g.set(13, 17, lip);
-    g.set(18, 17, lip);
-    g.rect(14, 19, 4, 1, lower);
-  } else if (mood === 'low') {
-    g.rect(14, 18, 4, 1, lip);
-    g.set(13, 19, lip);
-    g.set(18, 19, lip);
-  } else {
-    g.rect(14, 18, 4, 1, lip);
-    g.rect(14, 19, 4, 1, lower);
-  }
-  // Cheeks: a touch of colour under the eyes.
-  g.set(11, 16, shade(skin, -0.08));
-  g.set(20, 16, shade(skin, -0.12));
-
-  if (look.mustache) {
-    g.rect(13, 17, 6, 1, look.hair === GREY ? '#7d7873' : look.hair);
-    g.rect(14, 18, 4, 1, shade(skin, -0.55));
-  }
-
-  if (look.glasses) {
-    const f = '#22252a';
-    for (const ex of [lx, rx]) {
-      g.set(ex - 2, eyeY, f);
-      g.set(ex + 1, eyeY, f);
-      g.rect(ex - 2, eyeY - 1, 4, 1, f);
-      g.rect(ex - 2, eyeY + 1, 4, 1, f);
-    }
-    g.set(15, eyeY - 1, f);
-    g.set(16, eyeY - 1, f);
-  }
-
-  // Injured: a dressing across the brow.
-  if (crew.health === 'injured' || crew.health === 'hospitalized') {
-    for (let x = 9; x <= 22; x++) if (inHead(look, x, 9)) g.set(x, 9, '#ecebe6');
-    for (let x = 9; x <= 22; x++) if (inHead(look, x, 10)) g.set(x, 10, '#ecebe6');
-    g.set(19, 9, '#b8312a');
-  } else if (crew.health === 'sick') {
-    g.set(10, 15, shade(skin, 0.25));
-    g.set(21, 15, shade(skin, 0.25));
-  }
-}
-
-function drawHair(g: Grid, look: Look, behind: boolean): void {
-  const hair = look.hair;
-  const hairDark = shade(hair, -0.3);
-  const hairLight = shade(hair, 0.2);
-
-  if (behind) {
-    if (look.hairStyle === 'bun') {
-      for (let y = 1; y <= 6; y++) {
-        for (let x = 12; x <= 19; x++) {
-          const d = Math.hypot(x + 0.5 - CX, y + 0.5 - 3.6);
-          if (d <= 2.9) g.set(x, y, d > 2.2 ? hairDark : hair);
-        }
-      }
-    }
-    if (look.hairStyle === 'bob') {
-      for (let y = 7; y <= 19; y++) {
-        const half = headHalf(look, Math.min(y, 13)) + 1.6;
-        for (let x = 0; x < SIZE; x++) {
-          if (Math.abs(x + 0.5 - CX) <= half) g.set(x, y, x + 0.5 > CX + 2 ? hairDark : hair);
-        }
-      }
-    }
-    return;
-  }
-
-  if (look.hairStyle === 'bald') {
-    // A sheen on the crown instead of hair.
-    g.set(13, 7, shade(look.skin, 0.3));
-    g.set(14, 7, shade(look.skin, 0.3));
-    return;
-  }
-
-  // Hairline row, by style.
-  const line =
-    look.hairStyle === 'buzz' || look.hairStyle === 'tight'
-      ? 8
-      : look.hairStyle === 'pixie' || look.hairStyle === 'bob'
-        ? 10
-        : 9;
-  const top = look.hairStyle === 'curly' ? 3 : look.hairStyle === 'buzz' ? 5 : 4;
-
-  for (let y = top; y <= line; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      const dx = x + 0.5 - CX;
-      // Hair sits a pixel proud of the skull, more for curly hair.
-      const extra = look.hairStyle === 'curly' ? 1.6 : look.hairStyle === 'buzz' ? 0.2 : 0.8;
-      const half = headHalf(look, Math.max(y, 6)) + extra;
-      if (Math.abs(dx) > half) continue;
-      // Bangs: the fringe comes lower in the middle for pixie and bob cuts.
-      let c = hair;
-      if (look.hairStyle === 'buzz') c = shade(hair, 0.15);
-      if (dx > half - 2) c = hairDark;
-      else if (y === top + 1 && dx < 0) c = hairLight;
-      if (look.hairStyle === 'curly' && (x + y) % 3 === 0) c = hairDark;
-      g.set(x, y, c);
-    }
-  }
-  // Sideburns / side hair.
-  const sides = look.hairStyle === 'tight' ? 0 : look.hairStyle === 'bob' ? 6 : 2;
-  for (let y = line + 1; y <= line + sides; y++) {
-    const half = headHalf(look, y);
-    g.set(Math.round(CX - half - 0.5), y, hair);
-    g.set(Math.round(CX + half - 0.5), y, hairDark);
-  }
-  if (look.hairStyle === 'pixie') {
-    g.rect(11, line + 1, 3, 1, hair);
-  }
-}
-
-function drawHeadwear(g: Grid, look: Look): void {
-  if (look.headwear === 'cranial') {
-    // The cranial: a coloured shell, ear defenders and goggles on the brow.
-    const shell = look.jersey;
-    for (let y = 3; y <= 9; y++) {
-      const half = headHalf(look, Math.max(y, 6)) + 1;
+  /** Paint each pixel of a symmetric band whose half-width is given per row. */
+  band(y0: number, y1: number, width: (y: number) => number, color: (dx: number, y: number, w: number, x: number) => string | null): void {
+    for (let y = y0; y <= y1; y++) {
+      const w = width(y);
       for (let x = 0; x < SIZE; x++) {
         const dx = x + 0.5 - CX;
-        if (Math.abs(dx) > half) continue;
-        g.set(x, y, dx > half - 2 ? shade(shell, -0.3) : y === 4 && dx < 0 ? shade(shell, 0.3) : shell);
+        if (Math.abs(dx) > w) continue;
+        const c = color(dx, y, w, x);
+        if (c) this.g.set(x, y, c);
       }
     }
-    g.rect(9, 8, 14, 2, '#2a2d33');
-    g.rect(11, 8, 4, 2, '#5f87a8');
-    g.rect(17, 8, 4, 2, '#5f87a8');
-    for (const x of [7, 23]) {
-      g.rect(x, 11, 2, 4, '#2a2d33');
-      g.set(x, 11, '#4a4e55');
-    }
-    return;
   }
-  if (look.headwear === 'cap') {
-    const cap = '#1d2a44';
-    for (let y = 4; y <= 8; y++) {
-      const half = headHalf(look, Math.max(y, 6)) + 0.8;
-      for (let x = 0; x < SIZE; x++) {
-        const dx = x + 0.5 - CX;
-        if (Math.abs(dx) > half) continue;
-        g.set(x, y, dx > half - 2 ? shade(cap, -0.3) : cap);
+
+  /** The same mark on both sides of the face. */
+  both(x: number, y: number, w: number, h: number, c: string): void {
+    this.g.rect(x, y, w, h, c);
+    this.g.rect(SIZE - x - w, y, w, h, c);
+  }
+
+  head(): void {
+    const { g, skin } = this;
+    // Ears, unless something covers them.
+    if (this.look.headwear !== 'cranial' && this.look.hairStyle !== 'bob') {
+      for (const side of [-1, 1]) {
+        const x = Math.round(CX + side * (this.half(22) + 0.6) - 0.5);
+        g.rect(x, 20, 1, 5, side < 0 ? skin.m : skin.d);
+        g.rect(x + (side < 0 ? -1 : 1), 20, 1, 4, side < 0 ? skin.l : skin.d);
+        g.set(x, 22, skin.dd);
       }
     }
-    // Ship's name in gold on the front, the bill below.
-    g.rect(13, 6, 6, 1, '#d9b42a');
-    g.rect(9, 9, 14, 1, shade(cap, -0.35));
+    this.band(8, 35, (y) => this.half(y), (dx, y, w) => {
+      const u = dx / Math.max(1, w);
+      const v = -0.6 * u - 0.35 * ((y - 21) / 13) + 0.55 * Math.sqrt(Math.max(0, 1 - u * u));
+      return v > 0.89 ? skin.ll : v > 0.68 ? skin.l : v > 0.16 ? skin.m : v > -0.28 ? skin.d : skin.dd;
+    });
+  }
+
+  neck(): void {
+    const { skin, look } = this;
+    const w = look.feminine ? 4.3 : 5.6;
+    const chin = this.curve[this.curve.length - 1]![0];
+    this.band(29, 40, () => w, (dx, y) => (y <= chin + 2 ? skin.dd : dx > w - 3 ? skin.dd : dx < -w + 2 ? skin.m : skin.d));
+  }
+
+  features(): void {
+    const { g, skin, look, face } = this;
+    const lash = mixHex(look.skin, '#160a10', 0.82);
+    const lip = mixHex(look.skin, '#a8303c', look.feminine ? 0.42 : 0.24);
+    const lipDark = mixHex(look.skin, '#3c0e18', 0.68);
+    const white = '#f4f1ea';
+
+    // Sockets, then a touch of blood in the cheeks.
+    this.both(20, 18, 2, 2, skin.d);
+    this.both(16, 19, 5, 1, skin.d);
+    const blush = mixHex(look.skin, '#d8443c', face.pale ? 0.05 : 0.2);
+    this.both(15, 25, 3, 1, blush);
+    this.both(16, 26, 2, 1, blush);
+
+    // Eyes.
+    if (face.tired) {
+      this.both(16, 21, 5, 1, lash);
+      g.set(18, 22, look.eyes);
+      g.set(19, 22, '#14090e');
+      g.set(28, 22, look.eyes);
+      g.set(29, 22, '#14090e');
+      this.both(17, 22, 1, 1, '#d8cfc6');
+      this.both(17, 23, 4, 1, skin.dd);
+      this.both(17, 24, 3, 1, skin.d);
+    } else {
+      this.both(17, 20, 4, 1, lash);
+      if (look.feminine) this.both(16, 20, 1, 1, lash);
+      this.both(17, 21, 4, 2, white);
+      for (const x of [18, 28]) {
+        g.rect(x, 21, 2, 2, look.eyes);
+        g.set(x + 1, 21, '#14090e');
+        g.set(x, 21, mixHex(look.eyes, '#ffffff', 0.35));
+        g.set(x + 1, 22, mixHex(look.eyes, '#14090e', 0.4));
+      }
+      this.both(17, 23, 4, 1, skin.d);
+    }
+
+    // Brows.
+    const brow = look.hair === GREY ? '#6f6a66' : mixHex(look.hair, '#140c10', 0.25);
+    const thick = look.brow === 2 && !look.feminine;
+    const lift = face.mood === 'happy' ? 0 : 1;
+    const by = 16 + lift;
+    this.both(16, by, 5, 1, brow);
+    if (thick) this.both(17, by + 1, 4, 1, brow);
+    if (look.brow === 1 || look.feminine) {
+      this.both(16, by, 1, 1, skin.m);
+      this.both(15, by + 1, 2, 1, brow);
+    }
+    if (face.mood === 'low' && !face.doubt) {
+      // Drawn together and up in the middle.
+      this.both(20, by, 2, 1, skin.m);
+      this.both(20, by - 1, 2, 1, brow);
+      this.both(15, by + 1, 2, 1, brow);
+    }
+    if (face.doubt) {
+      g.rect(27, by, 5, 2, skin.m);
+      g.rect(27, by - 2, 5, 1, brow);
+      g.set(31, by - 1, brow);
+      g.rect(16, by, 5, 1, skin.m);
+      g.rect(16, by + 1, 5, 1, brow);
+    }
+
+    // Nose: a lit ridge, a shaded flank, and the nostrils.
+    const wide = look.nose;
+    g.rect(23, 20, 1, 6, skin.l);
+    g.rect(25, 20, 1, 5, skin.d);
+    g.rect(23, 25, 2, 1, skin.ll);
+    const nx = 22 - (wide === 2 ? 1 : 0);
+    const nw = 4 + (wide === 2 ? 2 : 0);
+    g.rect(nx, 26, nw, 1, skin.m);
+    g.set(nx + nw - 1, 26, skin.d);
+    g.rect(nx, 27, nw, 1, skin.d);
+    g.set(nx + (wide ? 1 : 0), 27, skin.dd);
+    g.set(nx + nw - 1 - (wide ? 1 : 0), 27, skin.dd);
+
+    // Mouth.
+    if (face.mood === 'happy') {
+      g.rect(21, 29, 6, 1, lipDark);
+      g.set(20, 28, lipDark);
+      g.set(27, 28, lipDark);
+      g.rect(21, 30, 6, 1, white);
+      g.rect(22, 31, 4, 1, lip);
+      this.both(19, 27, 1, 2, skin.d);
+    } else {
+      if (look.feminine) g.rect(22, 29, 4, 1, lip);
+      g.rect(21, 30, 6, 1, lipDark);
+      g.rect(22, 31, 4, 1, lip);
+      if (face.mood === 'low') {
+        g.set(20, 31, lipDark);
+        g.set(27, 31, lipDark);
+      }
+    }
+    g.rect(23, 32, 2, 1, skin.d);
+
+    if (look.weathered) {
+      this.both(19, 27, 1, 1, skin.d);
+      this.both(18, 28, 1, 2, skin.d);
+      this.both(15, 22, 1, 1, skin.d);
+      if (look.headwear === 'none') g.rect(20, 14, 7, 1, skin.d);
+    }
+    if (look.freckles && !look.weathered) {
+      for (const [x, y] of [[16, 24], [18, 25], [20, 24], [27, 24], [29, 25], [31, 24]] as const) g.set(x, y, skin.d);
+    }
+    if (look.mustache) {
+      const m = look.hair === GREY ? '#8a8580' : mixHex(look.hair, '#140c10', 0.15);
+      g.rect(21, 28, 6, 1, m);
+      g.set(20, 29, m);
+      g.set(27, 29, m);
+      if (face.mood !== 'happy') g.rect(21, 29, 6, 1, mixHex(m, '#140c10', 0.35));
+    }
+    if (this.extra.shades) this.aviators();
+    else if (look.glasses) {
+      const f = '#1d2128';
+      for (const x of [15, 26]) {
+        g.rect(x, 19, 7, 1, f);
+        g.rect(x, 24, 7, 1, f);
+        g.rect(x, 20, 1, 4, f);
+        g.rect(x + 6, 20, 1, 4, f);
+        g.set(x + 1, 20, '#dcecf2');
+      }
+      g.rect(22, 20, 4, 1, f);
+    }
+  }
+
+  private aviators(): void {
+    const { g } = this;
+    const gold = '#d0a62e';
+    for (const x of [15, 26]) {
+      g.rect(x, 19, 7, 1, gold);
+      g.rect(x, 20, 7, 3, '#1b2733');
+      g.rect(x + 1, 23, 5, 1, '#1b2733');
+      g.rect(x + 1, 24, 5, 1, gold);
+      g.rect(x + 1, 20, 3, 1, '#7fa6bd');
+      g.set(x + 1, 21, '#4a6b80');
+    }
+    g.rect(22, 20, 4, 1, gold);
+  }
+
+  // -------------------------------------------------------------------------
+  // Hair
+  // -------------------------------------------------------------------------
+
+  /** One pixel of hair, combed: lit across the crown, dark at the far side. */
+  private strand(dx: number, y: number, w: number, x: number, top: number): string {
+    const { hair } = this;
+    if (dx > w - 3) return hair.d;
+    if (y <= top + 4 && y >= top + 2 && dx < 2 && dx > -w + 2 && (x + y) % 5 !== 0) return hair.l;
+    // Locks: short strokes that follow the way it is combed.
+    if ((x + Math.floor(y / 3)) % 5 === 0 && (y + x * 3) % 7 < 4) return hair.d;
+    return hair.m;
+  }
+
+  hairBehind(): void {
+    const style = this.look.hairStyle;
+    const covered = this.look.headwear !== 'none';
+    if (style === 'bob') {
+      this.band(12, 34, (y) => this.half(Math.min(Math.max(y, 11), 22)) + (y > 31 ? 34.5 - y : 2.6), (dx, y, w, x) =>
+        dx > w - 3 || y > 31 ? this.hair.dd : this.strand(dx, y, w, x, 0),
+      );
+    }
+    if (style === 'bun' && !covered) {
+      this.band(1, 8, (y) => Math.sqrt(Math.max(0, 20 - (y - 4.5) ** 2)), (dx, y, w) =>
+        dx > w - 2 || y > 6 ? this.hair.d : dx < 0 && y < 4 ? this.hair.l : this.hair.m,
+      );
+    }
+  }
+
+  hairFront(): void {
+    const { look, skin, hair } = this;
+    const style = look.hairStyle;
+    if (style === 'bald') {
+      // A sheen on the crown, and what is left above the ears.
+      this.g.rect(18, 10, 5, 1, skin.ll);
+      this.g.rect(17, 11, 3, 1, skin.ll);
+      const stubble = mixHex(look.hair, look.skin, 0.55);
+      for (let y = 15; y <= 20; y++) {
+        const x = Math.round(CX - this.half(y));
+        this.g.rect(x, y, 2, 1, stubble);
+        this.g.rect(SIZE - x - 2, y, 2, 1, mixHex(stubble, '#140c10', 0.3));
+      }
+      return;
+    }
+
+    const shape: Record<Exclude<HairStyle, 'bald'>, { top: number; proud: number; sides: number; line: (dx: number) => number }> = {
+      buzz: { top: 7, proud: 0.2, sides: 17, line: (dx) => 11.5 + dx * dx * 0.02 },
+      // Parted on the left and combed across.
+      crop: { top: 5, proud: 1, sides: 20, line: (dx) => (dx < -4 ? 12 + (-dx - 4) * 0.5 : 11.2 + (dx + 4) * 0.22) },
+      tight: { top: 4, proud: 0.4, sides: 19, line: () => 11.5 },
+      curly: { top: 4, proud: 2.2, sides: 18, line: (dx) => 12.5 + Math.sin(dx * 1.7) * 0.9 },
+      bun: { top: 6, proud: 0.7, sides: 18, line: (dx) => 11 + dx * dx * 0.045 },
+      bob: { top: 5, proud: 1.8, sides: 30, line: (dx) => 11.5 + Math.abs(dx + 2) * 0.62 },
+      pixie: { top: 5, proud: 1.4, sides: 22, line: (dx) => 16 - (dx + 9) * 0.27 },
+    };
+    const s = shape[style];
+    const round = (y: number) => {
+      const w = this.half(Math.max(y, 11)) + s.proud;
+      const k = (y - s.top + 0.6) / 6;
+      const curl = style === 'curly' ? Math.sin(y * 2.1) * 0.7 : 0;
+      return y < s.top + 6 ? w * Math.sqrt(Math.max(0.12, 1 - (1 - Math.min(1, k)) ** 2)) + curl : w + curl;
+    };
+    this.band(s.top, s.sides, round, (dx, y, w, x) => {
+      const line = s.line(dx);
+      const edge = Math.abs(dx) > this.half(Math.max(11, y)) - (style === 'bob' ? 2.4 : 1);
+      if (y > line && !edge) return null;
+      if (style === 'buzz') return mixHex(dx > w - 3 ? hair.d : hair.m, look.skin, y > 12 ? 0.42 : 0.16);
+      // A fade: skin showing through more the lower it goes.
+      if (style === 'tight' && y > 10 && Math.abs(dx) > w - 3) return mixHex(hair.d, look.skin, Math.min(0.75, (y - 9) * 0.09));
+      if (style === 'curly') {
+        const curl = (x * 5 + y * 3) % 7;
+        return curl < 2 ? hair.dd : curl === 3 && dx < 3 ? hair.l : dx > w - 3 ? hair.d : hair.m;
+      }
+      if (!edge && y > line - 1.2) return hair.d;
+      return this.strand(dx, y, w, x, s.top);
+    });
+    // The parting, and the shadow the fringe throws on the forehead.
+    if (style === 'crop') this.g.rect(19, 7, 1, 5, hair.dd);
+    for (let x = 0; x < SIZE; x++) {
+      const dx = x + 0.5 - CX;
+      const y = Math.floor(s.line(dx)) + 1;
+      if (Math.abs(dx) < this.half(y) - 1.5) this.g.set(x, y, dx > 4 ? skin.dd : skin.d);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Headwear
+  // -------------------------------------------------------------------------
+
+  headwear(): void {
+    const { look, g } = this;
+    if (look.headwear === 'cranial') this.cranial();
+    else if (look.headwear === 'cap') {
+      const navy = ramp('#2a3c66');
+      // Hair at the temples, below the cap.
+      if (look.hairStyle !== 'bald') this.temples(14, look.feminine ? 21 : 19);
+      this.band(4, 13, (y) => (this.half(14) + 1) * Math.sqrt(Math.max(0.15, 1 - ((10.5 - Math.min(10.5, y)) / 7.2) ** 2)), (dx, y, w) =>
+        dx > w - 3 ? navy[0]! : dx > w - 6 ? navy[1]! : y < 7 && dx < 0 ? navy[4]! : dx < -w + 3 ? navy[3]! : navy[2]!,
+      );
+      g.rect(24, 4, 1, 4, navy[1]!);
+      // Ship's name in gold thread over her silhouette.
+      g.rect(18, 8, 12, 1, '#e0b22e');
+      g.rect(19, 10, 10, 1, '#e0b22e');
+      g.rect(23, 9, 3, 1, '#e0b22e');
+      this.band(13, 15, (y) => this.half(14) + (y === 15 ? -1 : 1.6), (dx, y) => (y === 13 ? navy[3]! : dx > 4 ? navy[0]! : navy[1]!));
+      this.band(16, 16, (y) => this.half(y) - 1, () => this.skin.dd);
+    } else if (look.headwear === 'cover') this.cover();
+  }
+
+  private temples(y0: number, y1: number): void {
+    for (let y = y0; y <= y1; y++) {
+      const x = Math.round(CX - this.half(y) - 0.4);
+      this.g.rect(x, y, 2, 1, this.hair.m);
+      this.g.rect(SIZE - x - 2, y, 2, 1, this.hair.d);
+    }
+  }
+
+  /** The cranial: a coloured shell, goggles up on the brow, ear defenders. */
+  private cranial(): void {
+    const { g, look } = this;
+    const shell = ramp(look.jersey);
+    const w0 = this.half(14) + 1.6;
+    this.band(3, 15, (y) => w0 * Math.sqrt(Math.max(0.15, 1 - ((11 - Math.min(11, y)) / 8.4) ** 2)), (dx, y, w) =>
+      dx > w - 3 ? shell[0]! : dx > w - 6 ? shell[1]! : dx < 1 && dx > -w + 3 && y < 7 ? shell[5]! : dx < -1 && y < 9 ? shell[4]! : shell[2]!,
+    );
+    g.rect(22, 3, 4, 7, '#eceee0');
+    g.rect(25, 3, 1, 7, '#b9bdb2');
+    this.band(10, 15, () => w0 - 0.6, (dx, y) => {
+      if (y === 10 || y === 15 || Math.abs(dx) > w0 - 3) return '#23262e';
+      return dx < -4 && y < 13 ? '#d4f0f6' : y < 12 ? '#8cc4d8' : dx > 5 ? '#3f6f88' : '#5a97b2';
+    });
+    this.band(16, 16, (y) => this.half(y) - 1, () => this.skin.d);
+    const x = Math.round(CX - this.half(20) - 3);
+    for (const [ex, a, b] of [[x, '#474c58', '#2f333d'], [SIZE - x - 4, '#343842', '#1f222a']] as const) {
+      g.rect(ex, 17, 4, 9, b);
+      g.rect(ex, 18, 2, 6, a);
+    }
+    for (let y = 26; y <= 33; y++) {
+      const w = this.half(y);
+      if (w <= 0) continue;
+      g.set(CX - w, y, '#2a2d35');
+      g.set(CX + w - 1, y, '#1f222a');
+    }
+  }
+
+  /** The combination cover, gold on the visor for commanders and above. */
+  private cover(): void {
+    const { g, extra, look } = this;
+    if (look.hairStyle !== 'bald') this.temples(13, look.feminine ? 24 : 19);
+    const top = ramp(extra.capTop, '#3a4460');
+    const w0 = this.half(14) + 1;
+    this.band(3, 8, (y) => w0 + [0.4, 2, 2.8, 2.8, 2, 1][y - 3]!, (dx, y, w) =>
+      dx > w - 3 ? top[1]! : y === 8 ? top[1]! : y < 5 && dx < 2 ? top[4]! : dx > w - 7 ? mixHex(top[1]!, top[2]!, 0.5) : top[2]!,
+    );
+    this.band(9, 11, () => w0, (dx) => (dx < -w0 + 3 ? '#34363f' : '#1c1d24'));
+    this.band(12, 12, () => w0 - 0.4, (dx) => (dx < 0 ? '#f0cc58' : '#c49a28'));
+    // Eagle and shield.
+    g.stamp(20, 5, ['..yYYy..', 'gyyYYyyg', '.gyssyg.', '..yssy..', '..gyyg..', '...gg...'], { y: '#dcb032', Y: '#fbe38a', g: '#96701c', s: '#d9e2e8' });
+    this.band(13, 15, (y) => w0 - (y - 13) * 1.8, (dx, y, _w, x) => {
+      if (extra.leaf && y === 13 && Math.abs(dx) > 2) return x % 3 === 0 ? '#fbe38a' : x % 3 === 1 ? '#c9a02c' : '#16161c';
+      return y === 13 && dx < -3 ? '#50525e' : '#131319';
+    });
+    this.band(16, 16, (y) => this.half(y) - 1, () => this.skin.dd);
+  }
+
+  // -------------------------------------------------------------------------
+  // What they wear
+  // -------------------------------------------------------------------------
+
+  body(): void {
+    const { g, look } = this;
+    const base = look.uniform === 'jersey' ? look.jersey : UNIFORM[look.uniform];
+    const c = ramp(base);
+    const slim = look.feminine ? 0.9 : 1;
+    this.band(36, 47, (y) => Math.min(23.6, along([[36, 7], [38, 13], [40, 17.5], [43, 21], [47, 23]], y) * slim), (dx, y, w) =>
+      dx > w - 3 ? c[0]! : dx > w - 8 ? c[1]! : dx < -w + 4 && y > 38 ? c[4]! : dx < -w + 8 && y > 39 ? c[3]! : c[2]!,
+    );
+    // Sleeve seams.
+    this.both(11, 43, 1, 5, c[1]!);
+
+    switch (look.uniform) {
+      case 'khaki': {
+        this.collar(c, '#f0eee6');
+        const metal = look.device === 'chief' ? '#e2b52e' : '#e4eaee';
+        for (const x of [16, 30]) {
+          g.rect(x, 39, 2, 2, metal);
+          g.set(x, 39, '#ffffff');
+          if (look.device === 'captain') g.rect(x - 1, 39, 4, 1, metal);
+        }
+        g.rect(24, 42, 1, 6, c[1]!);
+        g.set(24, 44, c[4]!);
+        this.ribbons(13, 44);
+        g.rect(29, 43, 8, 3, '#15161b');
+        g.rect(30, 44, 6, 1, '#e8e4d8');
+        break;
+      }
+      case 'flightsuit': {
+        this.collar(c, '#3a2c22');
+        g.rect(23, 41, 1, 7, '#c9ccc4');
+        g.rect(24, 41, 1, 7, c[0]!);
+        // Survival harness, squadron patch, leather name tag with wings.
+        for (let y = 38; y < 48; y++) {
+          g.rect(17 - Math.floor((y - 38) / 5), y, 2, 1, '#3a3f2a');
+          g.rect(29 + Math.floor((y - 38) / 5), y, 2, 1, '#2e3222');
+        }
+        const patch = ramp(look.dept);
+        g.stamp(10, 42, ['.ppp.', 'pwppd', 'pppwd', '.pdd.'], { p: patch[2]!, w: '#f4f0e0', d: patch[1]! });
+        g.rect(33, 42, 7, 4, '#2a1c14');
+        g.rect(34, 43, 5, 1, '#e6be44');
+        g.rect(35, 44, 3, 1, '#d8d0bc');
+        break;
+      }
+      case 'jersey': {
+        // Turtleneck, then the float coat over it with its reflective tape.
+        this.band(35, 38, (y) => (look.feminine ? 5.2 : 6.4) + (y - 35) * 0.3, (dx) => (dx > 2 ? c[0]! : dx < -3 ? c[3]! : c[1]!));
+        this.both(14, 38, 3, 10, c[1]!);
+        g.rect(23, 39, 2, 9, c[0]!);
+        this.both(17, 42, 6, 2, '#eef0dc');
+        this.both(17, 43, 6, 1, '#b9beaa');
+        g.rect(26, 40, 1, 5, '#2a2d35');
+        g.rect(26, 45, 1, 2, '#d8362a');
+        this.both(9, 42, 3, 2, '#eef0dc');
+        break;
+      }
+      case 'coverall': {
+        this.collar(c, '#1c2740');
+        g.rect(24, 42, 1, 6, c[0]!);
+        g.rect(29, 43, 8, 2, '#1c2740');
+        g.rect(30, 43, 6, 1, '#e0b22e');
+        g.rect(12, 43, 7, 2, '#1c2740');
+        g.rect(13, 43, 5, 1, '#e0b22e');
+        this.both(13, 46, 7, 1, c[1]!);
+        break;
+      }
+      case 'jacket': {
+        // Goatskin and a mouton collar.
+        for (let y = 36; y < 44; y++) {
+          const s = 5 + (y - 36) * 1.1;
+          for (let k = 0; k < 6; k++) {
+            const tuft = (k * 3 + y * 5) % 4;
+            g.set(CX - s - k, y, tuft === 0 ? '#a88458' : tuft === 1 ? '#6e5232' : '#8a6a44');
+            g.set(CX + s + k - 1, y, tuft === 0 ? '#8a6a44' : tuft === 1 ? '#4e3a24' : '#6e5232');
+          }
+        }
+        g.rect(20, 38, 8, 5, UNIFORM.khaki);
+        g.rect(22, 38, 4, 3, '#f0eee6');
+        g.rect(23, 43, 2, 5, '#2a1a10');
+        g.rect(23, 43, 1, 5, '#d0a62e');
+        const patch = ramp(look.dept);
+        g.stamp(9, 43, ['.ppp.', 'pwppd', 'pppwd', '.pdd.'], { p: patch[2]!, w: '#f4f0e0', d: patch[1]! });
+        g.rect(32, 43, 8, 4, '#1d130c');
+        g.rect(33, 44, 6, 1, '#e6be44');
+        g.rect(34, 45, 4, 1, '#d8d0bc');
+        break;
+      }
+    }
+  }
+
+  /** An open collar over an undershirt. */
+  private collar(c: string[], shirt: string): void {
+    const { g } = this;
+    for (let y = 37; y < 42; y++) {
+      const w = 5 - (y - 37) * 1.05;
+      for (let x = 0; x < SIZE; x++) if (Math.abs(x + 0.5 - CX) <= w) g.set(x, y, x >= CX + 1 ? mixHex(shirt, '#202a44', 0.28) : shirt);
+    }
+    for (let i = 0; i < 6; i++) {
+      g.rect(16 + i, 36 + i, 3, 1, c[4]!);
+      g.rect(15 + i, 37 + i, 3, 1, c[2]!);
+      g.rect(29 - i, 36 + i, 3, 1, c[3]!);
+      g.rect(30 - i, 37 + i, 3, 1, c[1]!);
+      g.set(17 + i, 38 + i, c[0]!);
+      g.set(30 - i, 38 + i, c[0]!);
+    }
+  }
+
+  private ribbons(x: number, y: number): void {
+    const n = this.extra.ribbons;
+    if (n <= 0) return;
+    const colors = ['#2f5aa8', '#c0392b', '#e8c04a', '#3f8a4a', '#eeeae0', '#7a2f8a', '#d98d4f'];
+    for (let i = 0; i < n; i++) {
+      const cx = x + (i % 3) * 2;
+      const cy = y + 2 - Math.floor(i / 3);
+      this.g.rect(cx, cy, 2, 1, colors[(i * 3 + n + this.look.skin.charCodeAt(2)) % colors.length]!);
+    }
+    this.g.rect(x, y - 1, 6, 1, '#e2b52e');
+  }
+
+  dressing(): void {
+    if (!this.face.bandage) return;
+    const { g } = this;
+    this.band(12, 14, (y) => this.half(y) + 1, (dx, y) => (dx > 5 ? '#b9b6ae' : y === 14 ? '#d6d3ca' : '#f2f0e8'));
+    g.rect(28, 12, 3, 2, '#c0392b');
+    g.rect(29, 13, 1, 1, '#8a241c');
+    // A dressing on the cheek too.
+    g.rect(15, 26, 4, 2, '#f2f0e8');
+    g.set(16, 26, '#c9c5ba');
+  }
+
+  paint(): PixelGrid {
+    this.hairBehind();
+    this.neck();
+    this.body();
+    this.head();
+    this.features();
+    if (this.look.headwear === 'none') {
+      this.hairFront();
+      this.dressing();
+    } else this.headwear();
+    return this.g;
   }
 }
 
-function render(g: Grid, look: Look): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = SIZE;
-  c.height = SIZE;
+// ---------------------------------------------------------------------------
+// The picture
+// ---------------------------------------------------------------------------
+
+/** Lit wall behind the sitter in stepped tones, and a rim of its colour. */
+function develop(g: PixelGrid, color: string, rim: number, dim = 0): HTMLCanvasElement {
+  const c = makeCanvas(SIZE, SIZE);
   const ctx = c.getContext('2d')!;
-
-  // Background: the department's colour, dimmed, with a soft top light.
-  for (let y = 0; y < SIZE; y++) {
-    ctx.fillStyle = shade(look.dept, -0.62 - (y / SIZE) * 0.2);
-    ctx.fillRect(0, y, SIZE, 1);
-  }
-  for (let y = 0; y < SIZE; y += 4) {
-    ctx.fillStyle = 'rgba(255,255,255,0.03)';
-    ctx.fillRect(0, y, SIZE, 1);
-  }
-
+  const img = ctx.createImageData(SIZE, SIZE);
+  const wall = [0.36, 0.46, 0.56, 0.66, 0.76, 0.84].map((k) => mixHex(color, '#0a1322', k + dim * (1 - k)));
+  const glow = mixHex(color, '#ffffff', 0.4);
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const p = g.get(x, y);
-      if (p) {
-        ctx.fillStyle = p;
-        ctx.fillRect(x, y, 1, 1);
-      } else if (g.get(x - 1, y) || g.get(x + 1, y) || g.get(x, y - 1) || g.get(x, y + 1)) {
-        ctx.fillStyle = OUTLINE;
-        ctx.fillRect(x, y, 1, 1);
+      let out: string;
+      if (p) out = x > CX && x < SIZE - 1 && !g.get(x + 1, y) ? mixHex(p, glow, rim) : p;
+      else if (g.get(x - 1, y) || g.get(x + 1, y) || g.get(x, y - 1) || g.get(x, y + 1)) out = OUTLINE;
+      else {
+        const d = Math.hypot((x - 15) / 1.05, y - 13) / 8.2;
+        // A checker where one tone meets the next.
+        const step = d + ((x + y) % 2 ? 0.14 : -0.14);
+        out = wall[Math.max(0, Math.min(wall.length - 1, Math.floor(step)))]!;
       }
+      plot(img.data, y * SIZE + x, out);
     }
   }
+  ctx.putImageData(img, 0, 0);
   return c;
 }
 
-const cache = new Map<string, string>();
-
-/** The crew member's file photo, as a 32x32 data URL. */
-export function portraitUrl(crew: CrewMember): string {
-  const mood = moodOf(crew);
-  const tired = crew.fatigue >= 65;
-  const key = `${crew.id}|${crew.rank}|${crew.primary}|${mood}|${tired}|${crew.health}`;
-  const hit = cache.get(key);
-  if (hit) return hit;
-
-  const look = lookFor(crew);
-  const g = new Grid();
-  drawHair(g, look, true);
-  drawBody(g, look);
-  drawHead(g, look, crew, mood);
-  if (look.headwear === 'none') drawHair(g, look, false);
-  else drawHeadwear(g, look);
-
-  const url = render(g, look).toDataURL('image/png');
-  cache.set(key, url);
-  return url;
+/** Just the face, for the 32-pixel photos in lists: a crop, never a shrink. */
+function closeUp(full: HTMLCanvasElement): HTMLCanvasElement {
+  const c = makeCanvas(32, 32);
+  c.getContext('2d')!.drawImage(full, 8, 4, 32, 32, 0, 0, 32, 32);
+  return c;
 }
 
-/** An `<img>` of the photo at a whole-number scale, so pixels stay square. */
-export function portraitElement(crew: CrewMember, scale = 2, className = 'portrait'): HTMLImageElement {
+/** A developed photo; each print is made the first time it is asked for. */
+class Photo {
+  private fullUrl = '';
+  private faceUrl = '';
+  constructor(private readonly picture: HTMLCanvasElement) {}
+  get full(): string {
+    return (this.fullUrl ||= this.picture.toDataURL('image/png'));
+  }
+  get face(): string {
+    return (this.faceUrl ||= closeUp(this.picture).toDataURL('image/png'));
+  }
+}
+
+const cache = new Map<string, Photo>();
+
+function photo(key: string, make: () => HTMLCanvasElement): Photo {
+  let hit = cache.get(key);
+  if (!hit) {
+    hit = new Photo(make());
+    cache.set(key, hit);
+  }
+  return hit;
+}
+
+function crewPhoto(crew: CrewMember): Photo {
+  const mood: Mood = crew.morale >= 66 ? 'happy' : crew.morale < 40 ? 'low' : 'neutral';
+  const tired = crew.fatigue >= 65;
+  return photo(`${crew.id}|${crew.name}|${crew.rank}|${crew.primary}|${mood}|${tired}|${crew.health}`, () => {
+    const look = lookFor(crew);
+    const hurt = crew.health === 'injured' || crew.health === 'hospitalized';
+    const painter = new Painter(
+      // The dressing goes where the headgear would.
+      hurt ? { ...look, headwear: 'none' } : look,
+      { mood, tired, doubt: false, bandage: hurt, pale: crew.health !== 'healthy' },
+      { shades: false, ribbons: look.uniform === 'khaki' ? (crew.rank - 3) * 3 : 0, leaf: false, capTop: '#eceae2' },
+    );
+    return develop(painter.paint(), look.dept, 0.3, 0.3);
+  });
+}
+
+function image(src: string, size: number, className: string, alt: string): HTMLImageElement {
   const img = document.createElement('img');
   img.className = className;
-  img.src = portraitUrl(crew);
-  img.width = SIZE * scale;
-  img.height = SIZE * scale;
-  img.alt = crew.name;
+  img.src = src;
+  img.width = size;
+  img.height = size;
+  img.alt = alt;
   return img;
 }
 
-// ===========================================================================
-// Officer portraits — the council
-// ===========================================================================
+/**
+ * An `<img>` of the photo. At scale 1 it is the 32-pixel close-up used in
+ * lists; above that, the whole 48-pixel photograph at a whole-number scale,
+ * so pixels stay square.
+ */
+export function portraitElement(crew: CrewMember, scale = 2, className = 'portrait'): HTMLImageElement {
+  const p = crewPhoto(crew);
+  return scale === 1 ? image(p.face, 32, className, crew.name) : image(p.full, SIZE * scale, className, crew.name);
+}
+
+// ---------------------------------------------------------------------------
+// The council
+// ---------------------------------------------------------------------------
 
 /**
  * What an officer's portrait needs. Kept structural so the renderer does not
@@ -521,305 +706,59 @@ export interface OfficerSitter {
   name: string;
   rankCode: string;
   opinion: number;
-  /** Wears wings, a flight jacket and sometimes aviator glasses. */
+  /** Wears the flight jacket and sometimes aviator glasses. */
   aviator: boolean;
   /** Department colour for the backdrop. */
   color: string;
 }
 
-const OS = 48;
-
-class BigGrid {
-  readonly px: Px[] = new Array(OS * OS).fill(null);
-  set(x: number, y: number, c: string): void {
-    x = Math.round(x);
-    y = Math.round(y);
-    if (x < 0 || y < 0 || x >= OS || y >= OS) return;
-    this.px[y * OS + x] = c;
-  }
-  get(x: number, y: number): Px {
-    if (x < 0 || y < 0 || x >= OS || y >= OS) return null;
-    return this.px[y * OS + x]!;
-  }
-  rect(x: number, y: number, w: number, h: number, c: string): void {
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.set(x + i, y + j, c);
-  }
-}
-
-const OCX = 23.5;
-const OCY = 22;
-
-function rgbaOf(hex: string, a: number): string {
-  const h = hex.replace('#', '');
-  return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`;
-}
-
 /**
- * The council's portraits: larger and posed. Every officer wears the
- * combination cover, with gold oak leaves on the visor for commanders and
- * captains, a ribbon rack and their warfare device; aviators wear the
- * leather flight jacket with its fur collar, and some the glasses. A
- * backlight in the department's colour picks out the silhouette.
- *
- * The expression is their opinion of the captain: a confident half-smile
- * when it is high, a level look when it is neutral, a raised brow and a
- * hard mouth when it is low.
+ * The council's portraits: the combination cover, with gold on the visor for
+ * commanders and captains, ribbons on khaki, or the leather jacket for
+ * aviators. Their expression is their opinion of the captain: a smile when
+ * it is high, a level look when it is neutral, a raised brow and a hard
+ * mouth when it is low.
  */
 export function officerPortraitUrl(o: OfficerSitter): string {
-  const mood = o.opinion >= 30 ? 'warm' : o.opinion <= -20 ? 'cold' : 'level';
-  const key = `off|${o.id}|${o.rankCode}|${mood}`;
-  const hit = cache.get(key);
-  if (hit) return hit;
-
-  const pick = picker(hashString(o.id + '|officer'));
-  const feminine = presentsFeminine(o.name.split(' ')[0] ?? '');
-  const skin = SKIN[pick(SKIN.length)]!;
-  const senior = o.rankCode === 'CAPT' || o.rankCode === 'CMDCM';
-  const hair = senior && pick(2) === 0 ? GREY : HAIR[pick(HAIR.length)]!;
-  const shades = o.aviator && pick(5) < 2;
-  const jaw = feminine ? 0.42 : 0.26 + pick(3) * 0.04;
-  const rx = feminine ? 8.6 : 9.2 + pick(3) * 0.4;
-  const eyeColor = ['#3b2a1e', '#2a3b52', '#3d5a3a', '#1d1a1a', '#5a4a2a'][pick(5)]!;
-  const rim = shade(o.color, 0.35);
-
-  const g = new BigGrid();
-  const skinD = shade(skin, -0.22);
-  const skinDD = shade(skin, -0.38);
-  const skinL = shade(skin, 0.14);
-
-  const half = (y: number): number => {
-    const ry = 11.5;
-    const dy = (y + 0.5 - OCY) / ry;
-    if (Math.abs(dy) > 1) return 0;
-    let w = rx * Math.sqrt(1 - dy * dy);
-    if (y > OCY + 3) w -= (y - OCY - 3) * jaw;
-    return Math.max(0, w);
-  };
-  const inFace = (x: number, y: number) => Math.abs(x + 0.5 - OCX) <= half(y);
-
-  // -- Shoulders: flight jacket or khaki ------------------------------------
-  const jacket = o.aviator;
-  const cloth = jacket ? '#5a3a24' : '#b8a06a';
-  const clothD = shade(cloth, -0.3);
-  const clothL = shade(cloth, 0.18);
-  for (let y = 33; y < OS; y++) {
-    const w = Math.min(23.5, 8 + (y - 33) * 1.9);
-    for (let x = 0; x < OS; x++) {
-      const dx = x + 0.5 - OCX;
-      if (Math.abs(dx) > w) continue;
-      let c = cloth;
-      if (dx > w - 3) c = clothD;
-      else if (dx < -w + 2.5) c = clothL;
-      if (jacket && (x * 7 + y * 3) % 11 === 0) c = shade(cloth, -0.12);
-      g.set(x, y, c);
-    }
-  }
-  // Neck.
-  for (let y = 30; y < 36; y++) for (let x = 19; x <= 28; x++) g.set(x, y, x >= 26 ? skinD : skin);
-  g.rect(19, 31, 10, 1, skinDD);
-
-  if (jacket) {
-    // Fur collar and the zip.
-    for (let y = 33; y < 40; y++) {
-      const spread = 4 + (y - 33);
-      for (let x = Math.round(OCX - spread - 4); x < Math.round(OCX - spread + 1); x++) {
-        g.set(x, y, (x + y) % 2 ? '#8a6a44' : '#6e5232');
-      }
-      for (let x = Math.round(OCX + spread - 1); x < Math.round(OCX + spread + 4); x++) {
-        g.set(x, y, (x + y) % 2 ? '#6e5232' : '#5a4228');
-      }
-    }
-    g.rect(21, 35, 6, 4, '#7d6a4e');
-    g.rect(23, 39, 2, 9, '#2a1d14');
-    // Wings and the name patch.
-    g.rect(8, 41, 7, 1, '#d9b42a');
-    g.rect(10, 40, 3, 1, '#f0d060');
-    g.rect(32, 40, 8, 4, '#1d1a16');
-    g.rect(33, 41, 6, 1, '#d6d0c0');
-    g.rect(33, 42, 4, 1, '#d6d0c0');
-  } else {
-    // Khaki: open collar, undershirt, collar devices, ribbons, warfare pin.
-    for (let y = 33; y < 39; y++) {
-      const w = Math.max(0, 4 - (y - 33) * 0.7);
-      for (let x = Math.round(OCX - w); x < Math.round(OCX + w); x++) g.set(x, y, '#ecebe5');
-    }
-    for (let i = 0; i < 6; i++) {
-      g.set(15 + i, 33 + i, clothD);
-      g.set(32 - i, 33 + i, clothD);
-    }
-    const device = o.rankCode === 'CMDCM' ? '#d9b42a' : '#dfe4e8';
-    for (const x of [13, 33]) {
-      g.rect(x, 36, 2, 2, device);
-      if (o.rankCode === 'CAPT') g.set(x + 1, 35, device);
-    }
-    const ribbons = ['#2f5aa8', '#c0392b', '#e8c04a', '#3f8a4a', '#ffffff', '#7a2f8a', '#d98d4f'];
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) g.rect(7 + c * 3, 42 + r * 2, 3, 1, ribbons[pick(ribbons.length)]!);
-    }
-    g.rect(7, 40, 9, 1, '#d9b42a');
-    g.rect(9, 39, 5, 1, '#f0d060');
-    g.rect(32, 41, 8, 3, '#1d1a16');
-    g.rect(33, 42, 6, 1, '#d6d0c0');
-  }
-
-  // -- Ears and face -----------------------------------------------------
-  for (const side of [-1, 1]) {
-    const ex = Math.round(OCX + side * (half(21) + 0.4) - 0.5);
-    for (let y = 19; y <= 24; y++) g.set(ex, y, side > 0 ? skinD : skin);
-    g.set(ex, 25, skinDD);
-  }
-  for (let y = 9; y < 34; y++) {
-    for (let x = 0; x < OS; x++) {
-      if (!inFace(x, y)) continue;
-      const dx = x + 0.5 - OCX;
-      const h = half(y);
-      let c = skin;
-      if (dx > h - 3) c = skinD;
-      else if (dx < -h + 3 && y < 24) c = skinL;
-      // Cheekbones and the jaw's shadow.
-      if (y >= 24 && y <= 26 && Math.abs(dx) > h - 4.5 && Math.abs(dx) < h - 2.5) c = skinD;
-      if (y >= 30) c = dx > 0 ? skinDD : skinD;
-      g.set(x, y, c);
-    }
-  }
-
-  // -- Brows, eyes, nose, mouth -------------------------------------------
-  const brow = hair === GREY ? '#6f6a66' : shade(hair, -0.15);
-  const lx = 19;
-  const rxE = 27;
-  const ey = 20;
-  g.rect(lx - 2, ey - 3, 4, 1, brow);
-  g.set(lx - 2, ey - 2, brow);
-  g.rect(rxE - 1, ey - 3, 4, 1, brow);
-  g.set(rxE + 2, ey - 2, brow);
-  if (mood === 'cold') {
-    // One brow raised: not convinced.
-    g.rect(rxE - 1, ey - 4, 4, 1, brow);
-    g.rect(rxE - 1, ey - 3, 4, 1, skin);
-  }
-  if (shades) {
-    // Aviator glasses: gold rims, dark lenses with a highlight.
-    for (const ex of [lx, rxE]) {
-      g.rect(ex - 2, ey - 1, 5, 3, '#1f2a33');
-      g.set(ex - 1, ey - 1, '#6f8fa8');
-      g.rect(ex - 3, ey - 2, 7, 1, '#c9a227');
-    }
-    g.rect(lx + 3, ey - 1, rxE - lx - 5, 1, '#c9a227');
-  } else {
-    for (const ex of [lx, rxE]) {
-      g.rect(ex - 1, ey - 1, 3, 1, skinDD);
-      g.set(ex - 1, ey, '#f1f1ee');
-      g.set(ex, ey, eyeColor);
-      g.set(ex + 1, ey, '#1a1515');
-      g.set(ex, ey + 1, skinD);
-    }
-  }
-  // Nose: lit ridge, shadowed side and tip.
-  for (let y = ey + 1; y <= ey + 5; y++) {
-    g.set(23, y, skinL);
-    g.set(24, y, skinD);
-  }
-  g.rect(22, ey + 6, 4, 1, skinDD);
-  // Mouth.
-  const lip = shade(skin, -0.5);
-  const my = ey + 9;
-  if (mood === 'warm') {
-    g.rect(20, my, 7, 1, lip);
-    g.set(27, my - 1, lip);
-    g.rect(21, my + 1, 5, 1, shade(skin, -0.15));
-  } else if (mood === 'cold') {
-    g.rect(20, my, 7, 1, lip);
-    g.set(19, my + 1, lip);
-    g.set(27, my + 1, lip);
-  } else {
-    g.rect(20, my, 7, 1, lip);
-    g.rect(21, my + 1, 5, 1, shade(skin, -0.15));
-  }
-  if (!feminine && pick(5) === 0) {
-    // A clipped moustache.
-    g.rect(20, my - 1, 7, 1, hair === GREY ? '#8a8580' : shade(hair, -0.1));
-  }
-
-  // -- Hair at the temples, under the cover --------------------------------
-  const hairD = shade(hair, -0.3);
-  for (let y = 13; y <= (feminine ? 27 : 19); y++) {
-    const h = half(y);
-    g.set(Math.round(OCX - h - 0.5), y, hair);
-    g.set(Math.round(OCX - h + 0.5), y, hair);
-    g.set(Math.round(OCX + h - 1.5), y, hairD);
-    g.set(Math.round(OCX + h - 0.5), y, hairD);
-  }
-
-  // -- Combination cover ----------------------------------------------------
-  // Sized to the head: the crown only a little wider than the skull and
-  // flaring slightly at the top, the visor no wider than the brow.
-  const capTop = o.rankCode === 'CMDCM' ? '#b8a06a' : '#e8e6e0';
-  const band = rx + 0.9;
-  for (let y = 6; y <= 12; y++) {
-    const w = y <= 9 ? band + 0.6 - Math.max(0, 7 - y) * 1.2 : band;
-    for (let x = 0; x < OS; x++) {
-      const dx = x + 0.5 - OCX;
-      if (Math.abs(dx) > w) continue;
-      let c = y <= 9 ? capTop : '#1a1a1e';
-      if (y <= 9 && dx > w - 2.5) c = shade(capTop, -0.18);
-      if (y === 7 && dx < 0) c = shade(capTop, 0.2);
-      g.set(x, y, c);
-    }
-  }
-  // Badge on the band.
-  g.rect(22, 9, 4, 3, '#d9b42a');
-  g.set(23, 8, '#f0d060');
-  g.set(24, 8, '#f0d060');
-  g.set(23, 10, '#8a6a1a');
-  // Visor, with the gold leaf of a commander or captain.
-  const v0 = Math.round(OCX - rx + 0.5);
-  const v1 = Math.round(OCX + rx - 1.5);
-  for (let x = v0; x <= v1; x++) {
-    g.set(x, 13, '#0f0f12');
-    if (x > v0 + 2 && x < v1 - 2) g.set(x, 14, '#1d1d22');
-  }
-  if (o.rankCode === 'CAPT' || o.rankCode === 'CDR') {
-    for (let x = v0 + 1; x <= v1 - 1; x += 2) g.set(x, 13, x % 4 === 1 ? '#f0d060' : '#c9a227');
-  }
-  g.rect(v0 + 1, 12, v1 - v0 - 1, 1, '#c9a227');
-
-  // -- Composite ------------------------------------------------------------
-  const c = document.createElement('canvas');
-  c.width = OS;
-  c.height = OS;
-  const ctx = c.getContext('2d')!;
-  for (let y = 0; y < OS; y++) {
-    ctx.fillStyle = shade('#0c1a2e', -(y / OS) * 0.35);
-    ctx.fillRect(0, y, OS, 1);
-  }
-  // A soft glow of the department's colour behind the head.
-  for (let y = 0; y < OS; y++) {
-    for (let x = 0; x < OS; x++) {
-      const d = Math.hypot(x - 30, y - 16) / 26;
-      if (d < 1) {
-        ctx.fillStyle = rgbaOf(o.color, (1 - d) * 0.22);
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-  for (let y = 0; y < OS; y++) {
-    for (let x = 0; x < OS; x++) {
-      const p = g.get(x, y);
-      if (p) {
-        // Backlight: the rim of the silhouette away from the key light.
-        const edgeRight = !g.get(x + 1, y);
-        ctx.fillStyle = edgeRight && x > OCX ? rim : p;
-        ctx.fillRect(x, y, 1, 1);
-      } else if (g.get(x - 1, y) || g.get(x + 1, y) || g.get(x, y - 1) || g.get(x, y + 1)) {
-        ctx.fillStyle = OUTLINE;
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  const url = c.toDataURL('image/png');
-  cache.set(key, url);
-  return url;
+  const mood: Mood = o.opinion >= 30 ? 'happy' : o.opinion <= -20 ? 'low' : 'neutral';
+  return photo(`off|${o.id}|${o.rankCode}|${mood}`, () => {
+    const pick = picker(hashString(o.id + '|officer'));
+    const feminine = presentsFeminine(o.name.split(' ')[0] ?? '');
+    const skin = SKIN[pick(SKIN.length)]!;
+    const senior = o.rankCode === 'CAPT' || o.rankCode === 'CMDCM';
+    const hair = senior && pick(2) === 0 ? GREY : HAIR[pick(HAIR.length)]!;
+    const shades = o.aviator && pick(5) < 2;
+    const look: Look = {
+      skin,
+      hair,
+      eyes: EYES[pick(EYES.length)]!,
+      feminine,
+      face: pick(3),
+      nose: pick(3),
+      brow: pick(3),
+      freckles: false,
+      weathered: senior || pick(2) === 0,
+      hairStyle: feminine ? (['bun', 'pixie', 'bun'] as const)[pick(3)]! : (['crop', 'tight', 'crop', 'bald'] as const)[pick(4)]!,
+      mustache: !feminine && pick(5) === 0,
+      glasses: !shades && pick(6) === 0,
+      headwear: 'cover',
+      uniform: o.aviator ? 'jacket' : 'khaki',
+      jersey: '#4f9a3c',
+      device: o.rankCode === 'CMDCM' ? 'chief' : o.rankCode === 'CAPT' ? 'captain' : 'officer',
+      dept: o.color,
+    };
+    const painter = new Painter(
+      look,
+      { mood, tired: false, doubt: mood === 'low', bandage: false, pale: false },
+      {
+        shades,
+        ribbons: 9,
+        leaf: o.rankCode === 'CAPT' || o.rankCode === 'CDR',
+        capTop: o.rankCode === 'CMDCM' ? UNIFORM.khaki : '#eceae2',
+      },
+    );
+    return develop(painter.paint(), mixHex(o.color, '#1b3354', 0.45), 0.5);
+  }).full;
 }
 
 export function officerPortraitElement(
@@ -827,11 +766,5 @@ export function officerPortraitElement(
   scale = 2,
   className = 'portrait officer-portrait',
 ): HTMLImageElement {
-  const img = document.createElement('img');
-  img.className = className;
-  img.src = officerPortraitUrl(o);
-  img.width = OS * scale;
-  img.height = OS * scale;
-  img.alt = o.name;
-  return img;
+  return image(officerPortraitUrl(o), SIZE * scale, className, o.name);
 }

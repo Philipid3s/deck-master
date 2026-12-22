@@ -575,7 +575,7 @@ export class ContextPanel {
       }`,
     );
 
-    append(this.body, artElement(a.typeId));
+    append(this.body, artElement(a.typeId, 'plan-art', a.squadron, a.tail));
 
     const statusText = aircraftStatusText(a);
     append(this.body, sectionTitle('STATUS'));

@@ -1,6 +1,7 @@
 import type { FlightRecord } from '../core/types';
 import { aircraftType, DUTIES_BY_ID } from '../data/aircraft';
-import { bakedAircraft } from './pixelArt';
+import { bakedAircraft, type BakedAircraft } from './pixelArt';
+import { drawArt } from './pixelKit';
 import { t } from '../i18n';
 
 /**
@@ -225,8 +226,11 @@ export class FlightShow {
   // Drawing
   // -----------------------------------------------------------------------
 
-  /** Draw in deck tile space. `px` is screen pixels per tile, for labels. */
-  draw(ctx: CanvasRenderingContext2D, px: number): void {
+  /**
+   * Draw in deck tile space. `px` is screen pixels per tile, for labels;
+   * `scale` is device pixels per world pixel, for the sprites.
+   */
+  draw(ctx: CanvasRenderingContext2D, px: number, scale: number): void {
     const labels: { x: number; y: number; text: string }[] = [];
 
     for (const p of this.puffs) {
@@ -243,35 +247,17 @@ export class FlightShow {
       const pos = this.launchPos(l);
       if (!pos) continue;
       const type = aircraftType(l.rec.typeId);
-      const baked = bakedAircraft(l.rec.typeId, false, l.rec.squadron);
+      const spinning = type.role === 'helo' || type.role === 'aew' || type.role === 'transport';
+      const baked = bakedAircraft(l.rec.typeId, spinning ? 'flying' : 'spread', l.rec.squadron, l.rec.tail);
       const w = type.size.w * pos.scale;
       const h = type.size.h * pos.scale;
       ctx.globalAlpha = pos.alpha * 0.4;
-      ctx.drawImage(baked.shadow, pos.x - w / 2 + 0.3 + pos.lift, pos.y - h / 2 + 0.45 + pos.lift * 0.8, w, h);
+      drawArt(ctx, baked.shadow, pos.x - w / 2 + 0.3 + pos.lift, pos.y - h / 2 + 0.45 + pos.lift * 0.8, w, h, scale * pos.scale);
       ctx.globalAlpha = pos.alpha;
-      // Burner glow while it waits on the catapult and during the stroke.
-      if (!l.helo && this.time - l.t0 > 0.4) {
-        const flicker = 0.6 + Math.sin(this.time * 40 + l.t0) * 0.25;
-        ctx.fillStyle = `rgba(255,170,60,${flicker})`;
-        ctx.fillRect(pos.x - w / 2 - 0.9, pos.y - 0.5, 0.9, 1);
-        ctx.fillStyle = `rgba(255,240,180,${flicker})`;
-        ctx.fillRect(pos.x - w / 2 - 0.5, pos.y - 0.25, 0.5, 0.5);
-      }
-      ctx.drawImage(baked.sprite, pos.x - w / 2, pos.y - h / 2, w, h);
-      // A helicopter's rotor disc, turning.
-      if (l.helo) {
-        ctx.strokeStyle = 'rgba(200,210,220,0.35)';
-        ctx.lineWidth = 0.12;
-        const r = w * 0.45;
-        const a0 = this.time * 22;
-        for (let k = 0; k < 2; k++) {
-          const a = a0 + (k * Math.PI) / 2;
-          ctx.beginPath();
-          ctx.moveTo(pos.x - Math.cos(a) * r, pos.y - Math.sin(a) * r);
-          ctx.lineTo(pos.x + Math.cos(a) * r, pos.y + Math.sin(a) * r);
-          ctx.stroke();
-        }
-      }
+      // Burners lit while it waits on the catapult and during the stroke.
+      if (this.time - l.t0 > 0.4) this.drawBurners(ctx, baked, pos.x, pos.y, l.t0);
+      drawArt(ctx, baked, pos.x - w / 2, pos.y - h / 2, w, h, scale * pos.scale);
+      this.drawDiscs(ctx, baked, pos.x, pos.y, pos.scale);
       ctx.globalAlpha = 1;
       if (pos.alpha > 0.5 && pos.x < 206) {
         labels.push({ x: pos.x, y: pos.y - h / 2 - 0.4, text: this.label(l.rec) });
@@ -282,7 +268,8 @@ export class FlightShow {
       const pos = this.recoveryPos(r);
       if (!pos) continue;
       const type = aircraftType(r.rec.typeId);
-      const baked = bakedAircraft(r.rec.typeId, false, r.rec.squadron);
+      const spinning = type.role === 'aew' || type.role === 'transport';
+      const baked = bakedAircraft(r.rec.typeId, spinning ? 'flying' : 'spread', r.rec.squadron, r.rec.tail);
       const w = type.size.w;
       const h = type.size.h;
       const airborne = this.time - r.t0 < 1.1;
@@ -291,9 +278,10 @@ export class FlightShow {
       ctx.translate(pos.x, pos.y);
       ctx.rotate(pos.angle);
       ctx.globalAlpha = pos.alpha * 0.4;
-      ctx.drawImage(baked.shadow, -w / 2 + 0.3 + lift, -h / 2 + 0.45 + lift * 0.8, w, h);
+      drawArt(ctx, baked.shadow, -w / 2 + 0.3 + lift, -h / 2 + 0.45 + lift * 0.8, w, h, scale);
       ctx.globalAlpha = pos.alpha;
-      ctx.drawImage(baked.sprite, -w / 2, -h / 2, w, h);
+      drawArt(ctx, baked, -w / 2, -h / 2, w, h, scale);
+      this.drawDiscs(ctx, baked, 0, 0, 1);
       ctx.restore();
       if (pos.alpha > 0.5) {
         labels.push({
@@ -321,6 +309,55 @@ export class FlightShow {
       ctx.fillText(l.text, x, y);
     }
     ctx.restore();
+  }
+
+  /** A stepped flame behind each exhaust: orange, yellow, then white at the core. */
+  private drawBurners(ctx: CanvasRenderingContext2D, baked: BakedAircraft, x: number, y: number, seed: number): void {
+    const u = 1 / 16;
+    const flick = Math.floor(this.time * 24 + seed * 7) % 3;
+    for (const b of baked.burners) {
+      const bx = x + b.x;
+      const by = y + b.y;
+      const flame: [string, number, number][] = [
+        ['#e8622a', 22 + flick * 4, 6],
+        ['#ffb23c', 15 + flick * 3, 4],
+        ['#fff2c0', 8 + flick, 2],
+      ];
+      for (const [color, long, thick] of flame) {
+        ctx.fillStyle = color;
+        ctx.fillRect(bx - long * u, by - (thick / 2) * u, long * u, thick * u);
+        ctx.fillRect(bx - (long + 3) * u, by - (thick / 4) * u, 3 * u, (thick / 2) * u);
+      }
+    }
+  }
+
+  /** Rotors and propellers turning: a faint disc with the blades sweeping it. */
+  private drawDiscs(ctx: CanvasRenderingContext2D, baked: BakedAircraft, x: number, y: number, scale: number): void {
+    for (const d of baked.discs) {
+      const cx = x + d.x * scale;
+      const cy = y + d.y * scale;
+      const r = d.r * scale;
+      const prop = d.r < 1.5;
+      ctx.fillStyle = 'rgba(205,216,226,0.16)';
+      ctx.strokeStyle = 'rgba(224,176,48,0.4)';
+      ctx.lineWidth = 0.08;
+      ctx.beginPath();
+      // A propeller is seen edge-on from above, a rotor face-on.
+      ctx.ellipse(cx, cy, prop ? 0.16 : r, r, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (prop) continue;
+      ctx.strokeStyle = 'rgba(58,66,77,0.6)';
+      ctx.lineWidth = 0.2;
+      const a0 = this.time * 22;
+      for (let k = 0; k < 2; k++) {
+        const a = a0 + (k * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(a) * r, cy - Math.sin(a) * r);
+        ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        ctx.stroke();
+      }
+    }
   }
 
   private label(rec: FlightRecord): string {

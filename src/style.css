@@ -642,6 +642,9 @@ body {
   margin: 6px auto 8px;
   max-width: 100%;
   image-rendering: pixelated;
+  /* A patch of flight deck, so dark liveries and the shadow both read. */
+  background: #3a3e44;
+  border: 1px solid var(--frame-dim);
 }
 
 .plan-art.small {
