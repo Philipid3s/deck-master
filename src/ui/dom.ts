@@ -16,6 +16,23 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
+  if (className && /\bclickable\b/.test(className)) pressable(node);
+  return node;
+}
+
+/**
+ * A list or table row that acts like a button: reached with Tab, pressed
+ * with Enter or Space. Rows built with the `clickable` class get this by
+ * themselves.
+ */
+export function pressable<T extends HTMLElement>(node: T): T {
+  node.tabIndex = 0;
+  node.addEventListener('keydown', (e) => {
+    if (e.target !== node || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    node.click();
+  });
   return node;
 }
 
@@ -30,6 +47,46 @@ export function span(className?: string, text?: string): HTMLSpanElement {
 export function button(label: string, className = '', onClick?: () => void): HTMLButtonElement {
   const b = el('button', `btn ${className}`.trim(), t(label));
   if (onClick) b.addEventListener('click', onClick);
+  return b;
+}
+
+/** A key as printed on the keyboard, shown beside the command it triggers. */
+export function keycap(key: string): HTMLElement {
+  return el('kbd', 'key', key);
+}
+
+/** Switch a button off and say why, on the button itself. */
+export function disableWith(b: HTMLButtonElement, reason: string | null): HTMLButtonElement {
+  b.disabled = reason !== null;
+  if (reason !== null) b.title = reason;
+  return b;
+}
+
+/**
+ * A button for something that cannot be undone: the first press asks, the
+ * second one does it. Walking away for a few seconds cancels.
+ */
+export function confirmButton(
+  label: string,
+  ask: string,
+  className: string,
+  onConfirm: () => void,
+): HTMLButtonElement {
+  let armed = 0;
+  const b = button(label, className, () => {
+    if (armed) {
+      globalThis.clearTimeout(armed);
+      onConfirm();
+      return;
+    }
+    b.textContent = t(ask);
+    b.classList.add('armed');
+    armed = globalThis.setTimeout(() => {
+      armed = 0;
+      b.textContent = t(label);
+      b.classList.remove('armed');
+    }, 4000) as unknown as number;
+  });
   return b;
 }
 

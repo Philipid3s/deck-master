@@ -39,6 +39,7 @@ import {
 
 import { postDef, postsForRoom } from '../data/posts';
 import { crewInPost, postManning, postStrength } from '../core/posts';
+import { dutyPicker } from './dutyPicker';
 import { artElement } from '../render/aircraftArt';
 import { canMentor, mentoringCandidates } from '../core/training';
 import { statusColor } from '../core/readiness';
@@ -48,6 +49,7 @@ import {
   bar,
   button,
   clear,
+  disableWith,
   div,
   note,
   noteRaw,
@@ -67,13 +69,16 @@ export class ContextPanel {
   readonly root: HTMLDivElement;
   private head: HTMLDivElement;
   private body: HTMLDivElement;
+  /** What can be done to the thing shown: always in view, never scrolled. */
+  private foot: HTMLDivElement;
   private target: HitTarget = null;
 
   constructor(private api: GameApi) {
     this.root = div('context');
     this.head = div('context-head');
     this.body = div('context-body');
-    append(this.root, this.head, this.body);
+    this.foot = div('context-foot');
+    append(this.root, this.head, this.body, this.foot);
   }
 
   get isOpen(): boolean {
@@ -90,6 +95,7 @@ export class ContextPanel {
   }
 
   show(target: HitTarget): void {
+    const moved = target?.kind !== this.target?.kind || target?.id !== this.target?.id;
     this.target = target;
     if (!target) {
       this.close();
@@ -97,6 +103,7 @@ export class ContextPanel {
     }
     this.root.classList.add('open');
     this.render();
+    if (moved) this.body.scrollTop = 0;
   }
 
   /** Re-render in place — used after any action changes the state. */
@@ -104,6 +111,7 @@ export class ContextPanel {
     if (!this.target) return;
     clear(this.head);
     clear(this.body);
+    clear(this.foot);
 
     switch (this.target.kind) {
       case 'room':
@@ -133,7 +141,8 @@ export class ContextPanel {
     const close = document.createElement('button');
     close.className = 'close-x';
     close.textContent = '×';
-    close.title = 'Close (Esc)';
+    close.title = t('Close (Esc)');
+    close.setAttribute('aria-label', t('Close (Esc)'));
     close.addEventListener('click', () => this.api.closeContext());
     append(this.head, titles, close);
   }
@@ -282,7 +291,7 @@ export class ContextPanel {
       button('VIEW ROSTER', '', () => this.api.openRoster({ roomId: room.id })),
       button('CENTRE VIEW', '', () => this.api.focusRoom(room.id)),
     );
-    append(this.body, actions);
+    append(this.foot, actions);
   }
 
   // -----------------------------------------------------------------------
@@ -309,14 +318,14 @@ export class ContextPanel {
     const moraleRow = div('attr-row');
     append(
       moraleRow,
-      span('attr-label', 'Morale'),
+      span('attr-label', t('Morale')),
       bar(crew.morale, statusColor(crew.morale)),
       span('attr-value', `${Math.round(crew.morale)}`),
     );
     const fatigueRow = div('attr-row');
     append(
       fatigueRow,
-      span('attr-label', 'Fatigue'),
+      span('attr-label', t('Fatigue')),
       bar(crew.fatigue, statusColor(100 - crew.fatigue)),
       span('attr-value', `${Math.round(crew.fatigue)}`),
     );
@@ -359,7 +368,9 @@ export class ContextPanel {
         row.addEventListener('click', () =>
           this.api.openContext({ kind: 'aircraft', id: mount.id }),
         );
-        append(this.body, row);
+        const mountList = div('list');
+        append(mountList, row);
+        append(this.body, mountList);
       } else {
         append(this.body, statRow('Assigned airframe', t('None — not on the flight schedule')));
       }
@@ -509,25 +520,41 @@ export class ContextPanel {
     }
     append(this.body, career);
 
-    // Actions
+    // Actions. Whatever is switched off says why, in words, right above.
+    const unfit =
+      crew.health !== 'healthy'
+        ? t('In medical care until fit again')
+        : crew.status === 'training'
+          ? t('Away on a course until it ends')
+          : null;
     const actions = div('btn-row');
     const trainBtn = button('TRAIN', '', () => this.api.openTrainingPicker(crew.id));
-    trainBtn.disabled = crew.trainingId !== null || crew.health !== 'healthy';
+    disableWith(trainBtn, unfit ?? (crew.trainingId !== null ? t('Away on a course until it ends') : null));
 
     const assignBtn = button('APPOINT', '', () => this.api.openPostPicker(crew.id));
-    assignBtn.disabled = crew.health !== 'healthy' || crew.status === 'training';
+    disableWith(assignBtn, unfit);
 
     const promoteBtn = button('PROMOTE', check.eligible ? 'primary' : '', () =>
       this.api.promoteCrew(crew.id),
     );
-    promoteBtn.disabled = !check.eligible;
+    const unmet = check.gate ? check.unmet.map((u) => tnote(u)) : [t('Highest rank aboard.')];
+    disableWith(promoteBtn, check.eligible ? null : unmet.join(' · '));
 
     const restLabel = crew.status === 'resting' ? 'RETURN TO DUTY' : 'STAND DOWN';
     const restBtn = button(restLabel, '', () => this.api.toggleRest(crew.id));
-    restBtn.disabled = crew.health !== 'healthy' || crew.status === 'training' || crew.status === 'leave';
+    disableWith(restBtn, unfit ?? (crew.status === 'leave' ? t('On leave') : null));
 
     append(actions, trainBtn, assignBtn, promoteBtn, restBtn);
-    append(this.body, actions);
+    if (unfit) append(this.foot, noteRaw(unfit));
+    else if (!check.eligible && unmet.length > 0) {
+      append(
+        this.foot,
+        noteRaw(
+          tf('To be promoted: {list}', { list: unmet.join(' · ') }),
+        ),
+      );
+    }
+    append(this.foot, actions);
   }
 
   // -----------------------------------------------------------------------
@@ -566,6 +593,11 @@ export class ContextPanel {
     if (limiting) {
       append(this.body, statRow('Limited by', t(limiting, 'system'), 'bad'));
     }
+
+    // Today's duty, set here as well as in the air tasking order: whoever
+    // clicks an aircraft usually wants to decide what it does.
+    append(this.body, sectionTitle('TODAY’S DUTY'));
+    append(this.body, dutyPicker(state, a, () => this.api.refresh()));
 
     append(this.body, sectionTitle('SYSTEMS'));
     append(
@@ -632,13 +664,6 @@ export class ContextPanel {
     }
     append(this.body, crewList);
 
-    const crewActions = div('btn-row');
-    append(
-      crewActions,
-      button('ASSIGN AIRCREW', '', () => this.api.openAircrewPicker(a.id)),
-    );
-    append(this.body, crewActions);
-
     if (orders.length > 0) {
       append(this.body, sectionTitle(`${t('OPEN WORK ORDERS')} — ${orders.length}`));
       const list = div('list');
@@ -670,13 +695,16 @@ export class ContextPanel {
       append(this.body, note('No open work orders.'));
     }
 
+    // Only the move that is possible from here.
     const actions = div('btn-row');
-    const toHangar = button('MOVE TO HANGAR', '', () => this.api.moveAircraft(a.id, 2));
-    toHangar.disabled = a.deck === 2;
-    const toFlight = button('MOVE TO FLIGHT DECK', '', () => this.api.moveAircraft(a.id, 1));
-    toFlight.disabled = a.deck === 1;
-    append(actions, toHangar, toFlight);
-    append(this.body, actions);
+    append(
+      actions,
+      button('ASSIGN AIRCREW', '', () => this.api.openAircrewPicker(a.id)),
+      a.deck === 1
+        ? button('MOVE TO HANGAR', '', () => this.api.moveAircraft(a.id, 2))
+        : button('MOVE TO FLIGHT DECK', '', () => this.api.moveAircraft(a.id, 1)),
+    );
+    append(this.foot, actions);
     append(
       this.body,
       note('Aircraft in the hangar have their wings folded and cannot launch until respotted.'),

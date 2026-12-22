@@ -2,7 +2,7 @@ import type { CarrierStatus, GameState } from '../core/types';
 import { mechanicRows } from './operationsView';
 import { ALERT_SPOTS, alertBoard, computeTasking } from '../core/tasking';
 import { PAL } from '../render/palette';
-import { getDeck } from '../data/decks';
+import { DECKS, getDeck } from '../data/decks';
 import { missionDef } from '../data/missions';
 import { isAvailable } from '../core/crew';
 import { prestigeTier, SUPPLY_LABELS } from '../core/economy';
@@ -112,23 +112,66 @@ export function renderLegend(el: HTMLElement): void {
   append(el, div('section-title', t('STATUS')), statusGrid);
 }
 
-export function renderDeckCaption(el: HTMLElement, deckIndex: number, s: GameState): void {
+export interface DeckCaptionActions {
+  step(by: 1 | -1): void;
+  fit(): void;
+  room(id: string): void;
+  toggleRooms(): void;
+}
+
+/**
+ * Which deck this is, the buttons to change it, and its rooms by name: one
+ * click goes to a room and opens it, without hunting for it on the drawing.
+ */
+export function renderDeckCaption(
+  el: HTMLElement,
+  deckIndex: number,
+  s: GameState,
+  roomsOpen: boolean,
+  on: DeckCaptionActions,
+): void {
   clear(el);
   const deck = getDeck(deckIndex);
+  const tool = (glyph: string, title: string, act: () => void, off = false) => {
+    const b = document.createElement('button');
+    b.className = 'deck-tool';
+    b.textContent = glyph;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.disabled = off;
+    b.addEventListener('click', act);
+    return b;
+  };
+  const row = div('deck-row');
   append(
-    el,
+    row,
     div('num', tf('DECK {n}', { n: String(deck.index).padStart(2, '0') })),
-    div('name', t(deck.short)),
+    tool('▲', t('Deck above (↑)'), () => on.step(-1), deck.index === 1),
+    tool('▼', t('Deck below (↓)'), () => on.step(1), deck.index === DECKS.length),
+    tool('⛶', t('Fit the whole deck in view (F)'), () => on.fit()),
   );
+  append(el, row, div('name', t(deck.short)));
+
+  const rooms = deck.rooms.filter((r) => r.kind !== 'elevator' && r.kind !== 'stairs');
+  const toggle = document.createElement('button');
+  toggle.className = 'rooms-toggle';
+  toggle.textContent = `${roomsOpen ? '▾' : '▸'} ${tf('ROOMS ({n})', { n: rooms.length })}`;
+  toggle.setAttribute('aria-expanded', String(roomsOpen));
+  toggle.addEventListener('click', () => on.toggleRooms());
+  append(el, toggle);
+  if (!roomsOpen) return;
+
   const list = document.createElement('ol');
-  const rooms = deck.rooms
-    .filter((r) => r.kind !== 'elevator' && r.kind !== 'stairs')
-    .slice(0, 10);
   for (const room of rooms) {
     const li = document.createElement('li');
-    li.textContent = t(room.name);
+    const go = document.createElement('button');
+    go.className = 'room-link';
+    go.textContent = t(room.name);
+    go.title = t('Go to this room');
+    go.addEventListener('click', () => on.room(room.id));
     const rs = s.rooms[room.id];
-    if (rs && rs.condition < 45) li.style.color = PAL.alert;
+    if (rs && rs.condition < 45) go.classList.add('bad');
+    li.appendChild(go);
     list.appendChild(li);
   }
   append(el, list);

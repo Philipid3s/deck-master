@@ -31,11 +31,11 @@ export class SummaryModal {
 
   /** Hide without continuing, e.g. while the day's flying is replayed. */
   suspend(): void {
-    this.modal.root.classList.add('hidden');
+    this.modal.suspend();
   }
 
   resume(): void {
-    this.modal.root.classList.remove('hidden');
+    this.modal.resume();
   }
 
   get root(): HTMLDivElement {

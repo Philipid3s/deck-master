@@ -35,9 +35,10 @@ eight days — and fails on any console error.
 ## Saves
 
 SAVE writes the campaign to browser storage, and the end of every day
-autosaves there; CONTINUE on the title screen picks it up. Browser storage
+autosaves there; CONTINUE on the title screen picks up whichever of the two
+was written last. Browser storage
 holds one campaign per browser and goes with the site data, so EXPORT in the
-top bar also downloads the campaign as a JSON file, and LOAD FROM FILE on the
+game menu also downloads the campaign as a JSON file, and LOAD FROM FILE on the
 title screen reads one back, from any browser. Files from older versions are
 migrated exactly as an older browser save would be (`core/save.ts`).
 
@@ -45,18 +46,40 @@ migrated exactly as an older browser save would be (`core/save.ts`).
 
 | Input | Action |
 | --- | --- |
+| Click | Inspect a room, person or aircraft |
 | Drag | Pan the deck |
 | Wheel | Zoom toward the cursor |
-| Shift+Wheel, ↑ / ↓ | Change deck |
-| `1`–`8` | Jump to a deck |
-| Click | Inspect a room, person or aircraft |
+| `↑` / `↓`, Shift+Wheel | Change deck |
+| `1`–`8` | Jump to a deck (on AZERTY too, without Shift) |
 | `F` | Fit the whole deck in view |
-| `A` | Air tasking order |
-| `S` / `M` | Staff roster / mission board |
 | `C` | The commanding officer's council |
-| `J` | The journal: alerts and the ship's log |
-| `Esc` | Close the open dialog, or the context panel |
-| `Enter` | End the day |
+| `A` | Air tasking order |
+| `S` | Staff roster |
+| `M` | Mission board |
+| `D` | Carrier development |
+| `T` | What needs attending to: decisions and alerts |
+| `J` | The journal: the ship's log |
+| `H` | The controls sheet: this list, in the game |
+| `Esc` | Go back or close; with nothing open, the game menu |
+| `Enter` | End the day, once every decision is answered |
+
+Each key is printed on the button it stands for. `ui/commands.ts` states the
+commands once, for the buttons, the key handler and the controls sheet;
+`tests/commands.test.ts` checks this table against it.
+
+- **The five main menus replace one another.** The bottom bar stays in view
+  and in reach while one is open: click another, or press its key, to go
+  straight there; the same key closes it.
+- **The game menu** (`MENU`, or `Esc` with nothing open) holds the controls,
+  sound, language, `EXPORT` and the way back to the title screen.
+- **The deck caption** changes deck, fits the view and lists the rooms by
+  name; clicking a name goes there. The list folds away while decision cards
+  are up.
+- **Everything works from the keyboard.** Tab reaches every button and row,
+  a yellow outline shows where it is, Enter or Space presses it.
+- **What cannot be undone asks first**: END DAY over unanswered decisions
+  (each would take its default), and relieving an officer. A greyed button
+  says why on hover, and in words beside it where it matters.
 
 ## Two campaigns
 
@@ -533,7 +556,7 @@ Merging them reintroduces an import cycle that crashes on load order.
 ## Languages
 
 The whole game plays in English or French — menus, room names, ranks, mission
-briefings and every event. The `EN | FR` toggle sits in the top bar and on the
+briefings and every event. The language is chosen in the game menu and on the
 title screen; switching is instant and re-labels the campaign you are already
 playing, including history already recorded. First visit follows the browser's
 language, then remembers the choice.
@@ -718,7 +741,7 @@ way; ventilation and machinery hum below, louder the deeper the deck. Over
 it: catapult launches while the wing flies on station, the ship's bell at
 the end of each day, the bosun's call at the start of the next, a klaxon
 when a day opens with an emergency, a tick on every button. The SOUND
-toggle in the top bar persists. Presentation only, like the walking crew.
+toggle in the game menu persists. Presentation only, like the walking crew.
 
 ## Not yet built
 

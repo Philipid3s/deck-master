@@ -10,7 +10,7 @@
   --frame-dim: #243447;
   --divider: #1c2a3c;
   --text: #bcc3c8;
-  --text-dim: #71818f;
+  --text-dim: #8b9baa;
   --text-bright: #e6edf2;
 
   --crew: #3361a5;
@@ -45,7 +45,7 @@ body {
 #app {
   height: 100vh;
   display: grid;
-  grid-template-rows: 34px 30px 1fr 34px;
+  grid-template-rows: 40px 30px 1fr 40px;
 }
 
 /* ---------------------------------------------------------------- top bar */
@@ -53,11 +53,13 @@ body {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 12px;
   padding: 0 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--frame-dim);
   letter-spacing: 0.06em;
+  /* One line, whatever the language. */
+  white-space: nowrap;
 }
 
 .topbar .ship {
@@ -67,6 +69,7 @@ body {
 }
 
 .topbar .day {
+  margin-right: 10px;
   color: var(--elevator);
   font-weight: 600;
 }
@@ -87,9 +90,9 @@ body {
   border-right: 1px solid var(--frame-dim);
   color: var(--text-dim);
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  padding: 3px 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  padding: 5px 9px;
   cursor: pointer;
 }
 
@@ -142,7 +145,7 @@ body {
   position: absolute;
   top: 0;
   left: 0;
-  padding: 10px 48px 10px 12px;
+  padding: 10px 40px 10px 12px;
   /* A soft backing so the list stays legible over a zoomed-in deck. */
   background: linear-gradient(90deg, rgba(5, 12, 23, 0.82) 60%, rgba(5, 12, 23, 0));
   pointer-events: none;
@@ -165,12 +168,12 @@ body {
 }
 
 .deck-caption ol {
-  margin: 7px 0 0;
-  padding-left: 15px;
+  margin: 4px 0 0;
+  padding-left: 20px;
   font-size: 10px;
   line-height: 1.5;
   color: var(--text-dim);
-  max-width: 250px;
+  max-width: 260px;
 }
 
 .stage-hint {
@@ -415,7 +418,7 @@ body {
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.1em;
-  padding: 4px 11px;
+  padding: 6px 11px;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
@@ -560,11 +563,12 @@ body {
   color: var(--text-dim);
   cursor: pointer;
   font-family: var(--mono);
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
   line-height: 1;
   padding: 0;
-  flex: 0 0 20px;
+  flex: 0 0 28px;
 }
 
 .close-x:hover {
@@ -746,8 +750,9 @@ body {
 .ec-row .event-card {
   flex: 1 1 0;
   max-width: 470px;
-  max-height: 46vh;
-  overflow-y: auto;
+  max-height: max(46vh, 368px);
+  display: flex;
+  flex-direction: column;
 }
 
 /* Slide clear when the contextual panel opens, rather than stacking on it. */
@@ -876,7 +881,6 @@ select {
 
 input[type='text']:focus,
 select:focus {
-  outline: none;
   border-color: var(--frame);
 }
 
@@ -1152,12 +1156,6 @@ table.roster tbody tr:hover {
 
 /* ------------------------------------------------------- air tasking order */
 
-.topbar .phase {
-  color: var(--text-dim);
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-}
-
 .duty-picker {
   display: flex;
   gap: 2px;
@@ -1169,9 +1167,9 @@ table.roster tbody tr:hover {
   border: 1px solid var(--frame-dim);
   color: var(--text-dim);
   font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: 0.06em;
-  padding: 2px 5px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding: 4px 6px;
   cursor: pointer;
   transition: background 0.1s, color 0.1s, border-color 0.1s;
 }
@@ -1383,10 +1381,6 @@ table.roster.tasking td:first-child {
   text-transform: uppercase;
 }
 
-.sound-toggle {
-  min-width: 96px;
-}
-
 /* ---------------------------------------------------------------------------
    Guided first day
    --------------------------------------------------------------------------- */
@@ -1481,7 +1475,7 @@ table.roster.tasking td:first-child {
 
 .watch-row {
   display: grid;
-  grid-template-columns: 40px 1fr 38px auto;
+  grid-template-columns: 40px 1fr 34px auto;
   gap: 6px;
   align-items: center;
   font-size: 10px;
@@ -1526,10 +1520,10 @@ table.roster.tasking td:first-child {
 
 .w-btn {
   font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: 0.04em;
-  width: 28px;
-  padding: 2px 0;
+  font-size: 10px;
+  letter-spacing: 0;
+  width: 31px;
+  padding: 4px 0;
   background: #0f1c2b;
   color: var(--text-dim);
   border: 1px solid var(--frame-dim);
@@ -1823,8 +1817,8 @@ table.roster.tasking td:first-child {
 }
 
 .seat-actions .btn {
-  font-size: 9.5px;
-  padding: 3px 8px;
+  font-size: 10px;
+  padding: 5px 9px;
 }
 
 .seat-delegation {
@@ -2413,4 +2407,439 @@ table.roster.tasking td:first-child {
 
 .mech-banner .pb-title {
   color: var(--system);
+}
+
+/* ---------------------------------------------------------------------------
+   Commands within reach: key caps, menus, focus
+   --------------------------------------------------------------------------- */
+
+/* Where the keyboard is. Shown for the keyboard only, never after a click. */
+:focus-visible {
+  outline: 2px solid var(--elevator);
+  outline-offset: 1px;
+}
+
+.modal-body:focus-visible {
+  outline: none;
+}
+
+table.roster tr:focus-visible,
+.list .row:focus-visible {
+  outline-offset: -2px;
+}
+
+.key {
+  display: inline-block;
+  min-width: 16px;
+  margin-left: 7px;
+  padding: 0 4px;
+  border: 1px solid var(--frame);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: rgba(5, 12, 23, 0.55);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 13px;
+  letter-spacing: 0;
+  text-align: center;
+}
+
+.btn.primary .key,
+.btn.active .key {
+  border-color: rgba(16, 22, 28, 0.55);
+  background: transparent;
+  color: #10161c;
+}
+
+.btn .count {
+  display: inline-block;
+  min-width: 17px;
+  margin-left: 7px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #10161c;
+  color: var(--elevator);
+  font-size: 10px;
+  line-height: 17px;
+  text-align: center;
+}
+
+/* Asked once; the next press does it. */
+.btn.armed,
+.btn.armed:hover:not(:disabled) {
+  background: var(--alert);
+  border-color: #e08a80;
+  color: #fff;
+  font-weight: 700;
+}
+
+.metrics {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.nav-group {
+  display: flex;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.btn.nav {
+  padding: 6px 9px;
+}
+
+.btn.nav.active,
+.btn.nav.active:hover {
+  background: var(--elevator);
+  border-color: var(--elevator);
+  color: #10161c;
+  font-weight: 700;
+}
+
+/* The main menus stop short of the bottom bar, which switches between them. */
+.overlay.hub {
+  bottom: 40px;
+}
+
+.overlay.hub .modal.wide {
+  width: min(1180px, 95vw);
+}
+
+.overlay.hub .modal {
+  max-height: calc(100vh - 72px);
+}
+
+.modal-foot:empty,
+.context-foot:empty {
+  display: none;
+}
+
+/* The game menu. */
+.game-menu {
+  position: relative;
+}
+
+.gm-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 130;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 290px;
+  padding: 9px;
+  background: rgba(6, 14, 25, 0.985);
+  border: 1px solid var(--frame);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.gm-list.hidden {
+  display: none;
+}
+
+.gm-list .btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.gm-lang button {
+  flex: 1;
+  padding: 7px 0;
+}
+
+/* The controls sheet. */
+.command-group + .command-group {
+  margin-top: 14px;
+}
+
+.command-row {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 3px 0;
+  font-size: 11.5px;
+}
+
+.command-keys {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.command-keys .key {
+  margin-left: 0;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+/* What just happened, over whatever is open. */
+.toast {
+  position: fixed;
+  top: 126px;
+  /* Centred on the deck, under the alerts button. */
+  left: calc((100vw - 268px) / 2);
+  z-index: 210;
+  display: none;
+  max-width: 460px;
+  padding: 9px 16px;
+  transform: translateX(-50%);
+  background: rgba(5, 12, 23, 0.97);
+  border: 1px solid var(--frame);
+  border-top: 3px solid var(--elevator);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  text-align: center;
+}
+
+/* In the empty middle of the title bar while a dialog is up. */
+body:has(.overlay:not(.hidden)) .toast {
+  top: 20px;
+  left: 50%;
+}
+
+.toast.show {
+  display: block;
+}
+
+.toast-line {
+  color: var(--text-bright);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.toast-line + .toast-line {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--divider);
+}
+
+/* Deck caption: change deck, fit, go to a room by name. Only the controls
+   take the mouse; the rest lets it through to the ship. */
+.deck-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.deck-row .num {
+  margin-right: 6px;
+}
+
+.deck-tool,
+.rooms-toggle,
+.room-link {
+  pointer-events: auto;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+
+.deck-tool {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: #12202f;
+  border: 1px solid var(--frame-dim);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.deck-tool:hover:not(:disabled) {
+  border-color: var(--frame);
+  background: #1b3047;
+  color: var(--text-bright);
+}
+
+.deck-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.rooms-toggle {
+  margin-top: 5px;
+  padding: 3px 0;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.rooms-toggle:hover,
+.room-link:hover {
+  color: var(--elevator);
+}
+
+.room-link {
+  padding: 1px 0;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-size: 10.5px;
+  text-align: left;
+  text-shadow: 0 1px 3px #000;
+}
+
+.room-link:hover {
+  text-decoration: underline;
+}
+
+.room-link.bad {
+  color: #e08a80;
+}
+
+/* The inspection panel's actions stay put while its contents scroll. */
+.context-foot {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--frame-dim);
+  background: var(--panel-alt);
+}
+
+.context-foot .btn-row {
+  margin-top: 0;
+}
+
+.context-foot .note {
+  margin: 0 0 6px;
+}
+
+/* Decision cards: the text gives way first, so the choices stay in view. */
+.event-card .ec-head {
+  flex: 0 0 auto;
+}
+
+.event-card .ec-choices {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.event-card .ec-choices .choice {
+  flex: 0 0 auto;
+}
+
+.ec-scroll {
+  flex: 0 1000 auto;
+  min-height: 58px;
+  overflow-y: auto;
+}
+
+.event-card .ec-choices {
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+
+.ec-toggle {
+  font-size: 10.5px;
+  padding: 5px 10px;
+}
+
+/* Tasking: every duty at a glance, above the table. */
+.duty-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 5px;
+  margin: 10px 0 4px;
+}
+
+.duty-chip {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 6px;
+  padding: 5px 7px;
+  background: var(--panel-alt);
+  border: 1px solid var(--frame-dim);
+  border-top: 3px solid var(--frame);
+  font-size: 10px;
+  cursor: help;
+}
+
+.duty-chip .dc-count {
+  color: var(--text-bright);
+  font-weight: 700;
+}
+
+.duty-chip .dc-weight {
+  grid-column: 1 / -1;
+  color: var(--elevator);
+}
+
+.duty-chip.none .dc-count {
+  color: var(--text-dim);
+}
+
+td.link {
+  cursor: pointer;
+}
+
+td.link:hover {
+  color: var(--elevator);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+/* Greyed, but still readable enough to be recognised. */
+.duty-btn.unusable,
+.duty-btn:disabled {
+  opacity: 0.4;
+}
+
+/* Column titles stay in view in long lists. */
+table.roster th {
+  position: sticky;
+  top: -13px;
+  z-index: 1;
+  background: var(--panel);
+}
+
+.filter-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--elevator);
+  font-size: 11px;
+}
+
+/* Title screen. */
+.title-actions {
+  margin-bottom: 26px;
+}
+
+.title-actions .btn {
+  padding: 10px 16px;
+  font-size: 11.5px;
+}
+
+.title-lang {
+  margin-top: 26px;
+}
+
+@media (max-width: 1360px) {
+  .bottombar .metric {
+    margin-right: 9px;
+    padding-right: 9px;
+  }
+
+  /* Reference figures give way to the menus; the sidebar has them all. */
+  .bottombar .metric:last-child {
+    display: none;
+  }
+}
+
+@media (max-width: 1240px) {
+  .bottombar .metric:nth-child(n + 4) {
+    display: none;
+  }
 }

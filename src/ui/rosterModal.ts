@@ -5,9 +5,10 @@ import { getRoom } from '../data/decks';
 import { DEPARTMENTS, DEPT_IDS, SPECIALTIES } from '../data/specialties';
 import { rank } from '../data/ranks';
 import { shortName } from '../data/names';
+import { matchesSearch } from './rosterFilter';
 import { primarySkill, statusLabel } from '../core/crew';
 import { postDef } from '../data/posts';
-import { append, button, clear, div, note, noteRaw, span } from './dom';
+import { append, button, clear, div, note, noteRaw, pressable, span } from './dom';
 import { t, tf } from '../i18n';
 import { Modal } from './modal';
 
@@ -18,7 +19,7 @@ import { Modal } from './modal';
 type SortKey = 'name' | 'rank' | 'specialty' | 'status' | 'skill' | 'fatigue' | 'morale';
 
 export class RosterModal {
-  private modal = new Modal(true);
+  private modal = new Modal(true, true);
   private search = '';
   private deptFilter = 'ALL';
   private statusFilter = 'ALL';
@@ -41,6 +42,9 @@ export class RosterModal {
   }
 
   open(filter?: { roomId?: string; department?: string }): void {
+    // Coming from a room or a post, show exactly that: a filter left over
+    // from last time could hide everyone in it.
+    if (filter) this.resetFilters();
     this.roomFilter = filter?.roomId ?? null;
     if (filter?.department) this.deptFilter = filter.department;
     const state = this.api.state();
@@ -48,20 +52,30 @@ export class RosterModal {
     this.render();
   }
 
+  private resetFilters(): void {
+    this.search = '';
+    this.deptFilter = 'ALL';
+    this.statusFilter = 'ALL';
+    this.roomFilter = null;
+    this.onlyPromotable = false;
+  }
+
+  private get filtered(): boolean {
+    return (
+      this.search.trim() !== '' ||
+      this.deptFilter !== 'ALL' ||
+      this.statusFilter !== 'ALL' ||
+      this.roomFilter !== null ||
+      this.onlyPromotable
+    );
+  }
+
   private matches(c: CrewMember): boolean {
     if (this.roomFilter && c.assignmentRoomId !== this.roomFilter) return false;
     if (this.deptFilter !== 'ALL' && c.department !== this.deptFilter) return false;
     if (this.statusFilter !== 'ALL' && statusLabel(c) !== this.statusFilter) return false;
-    if (this.search) {
-      const q = this.search.toLowerCase();
-      // Search both languages so a French player can still type "avionics".
-      const spec = SPECIALTIES[c.primary];
-      const hay =
-        `${c.name} ${spec.name} ${t(spec.name)} ${spec.short} ${t(spec.short)} ` +
-        `${rank(c.rank).code}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
+    if (this.onlyPromotable && !c.promotable) return false;
+    return matchesSearch(c, this.search);
   }
 
   private sorted(crew: CrewMember[]): CrewMember[] {
@@ -103,7 +117,7 @@ export class RosterModal {
       // Numeric columns are most useful highest-first.
       this.sortDesc = key === 'skill' || key === 'fatigue' || key === 'rank';
     }
-    this.render();
+    this.modal.redraw(() => this.render());
   }
 
   render(): void {
@@ -171,16 +185,15 @@ export class RosterModal {
 
     const promotable = state.crew.filter((c) => c.promotable).length;
     if (promotable > 0) {
-      const chip = button(tf('{n} ELIGIBLE FOR PROMOTION', { n: promotable }), '', () => {
-        this.search = '';
-        this.deptFilter = 'ALL';
-        this.statusFilter = 'ALL';
-        this.roomFilter = null;
+      const on = this.onlyPromotable;
+      const chip = button(tf('{n} ELIGIBLE FOR PROMOTION', { n: promotable }), on ? 'primary' : '', () => {
+        this.resetFilters();
         this.sortKey = 'skill';
         this.sortDesc = true;
-        this.onlyPromotable = !this.onlyPromotable;
+        this.onlyPromotable = !on;
         this.render();
       });
+      chip.setAttribute('aria-pressed', String(on));
       append(filters, chip);
     }
 
@@ -203,9 +216,21 @@ export class RosterModal {
     const state = this.api.state();
     clear(this.tableHost);
 
-    let crew = state.crew.filter((c) => this.matches(c));
-    if (this.onlyPromotable) crew = crew.filter((c) => c.promotable);
-    crew = this.sorted(crew);
+    const crew = this.sorted(state.crew.filter((c) => this.matches(c)));
+
+    // A filter kept from last time must never look like a missing crew.
+    if (this.filtered) {
+      const line = div('filter-line');
+      append(
+        line,
+        span('', tf('{n} of {total} shown', { n: crew.length, total: state.crew.length })),
+        button('SHOW EVERYONE', '', () => {
+          this.resetFilters();
+          this.render();
+        }),
+      );
+      append(this.tableHost, line);
+    }
 
     const table = document.createElement('table');
     table.className = 'roster';
@@ -225,6 +250,7 @@ export class RosterModal {
       const th = document.createElement('th');
       th.textContent = t(label) + (this.sortKey === key ? (this.sortDesc ? ' ▼' : ' ▲') : '');
       th.addEventListener('click', () => this.setSort(key));
+      pressable(th);
       hrow.appendChild(th);
     }
     const thLoc = document.createElement('th');
@@ -235,7 +261,7 @@ export class RosterModal {
 
     const tbody = document.createElement('tbody');
     for (const c of crew.slice(0, 400)) {
-      const tr = document.createElement('tr');
+      const tr = pressable(document.createElement('tr'));
       const room = getRoom(c.assignmentRoomId);
       const status = statusLabel(c);
 

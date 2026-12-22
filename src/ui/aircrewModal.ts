@@ -62,6 +62,13 @@ export class AircrewPickerModal {
     clear(this.modal.body);
     clear(this.modal.foot);
 
+    this.modal.back =
+      this.seat === null
+        ? null
+        : () => {
+            this.seat = null;
+            this.render();
+          };
     if (this.seat === null) this.renderSeatChart(state, a);
     else this.renderCandidates(state, a, this.seat);
   }

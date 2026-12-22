@@ -30,7 +30,7 @@ export function renderWatchBill(
   clear(host);
 
   const head = div('watch-row watch-head');
-  append(head, span('w-dept', ''), span('w-fat', t('FATIGUE')), span('w-rest', t('RESTING')));
+  append(head, span('w-dept', t('ALL')), span('w-fat', t('FATIGUE')), span('w-rest', t('RESTING')));
   const all = div('w-seg');
   for (const p of WATCH_POLICY_ORDER) {
     const b = document.createElement('button');

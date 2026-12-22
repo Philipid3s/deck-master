@@ -25,6 +25,7 @@ export const CONTEXT_KEYS = {
     'CREW', 'AIRCRAFT', 'SYSTEM', 'SUPPORT', 'ELEVATOR', 'STAIRS / LADDER',
     'IDLE', 'WORKING', 'TRAINING', 'REPAIRING', 'ALERT',
   ],
+  key: ['CLICK', 'DRAG', 'WHEEL', 'SHIFT+WHEEL', 'ENTER', 'ESC'],
   metric: ['AIRCRAFT', 'CREW', 'READINESS', 'PRESTIGE', 'CREDITS', 'SORTIES'],
   tempo: ['LOW', 'NORMAL', 'HIGH', 'MAXIMUM'],
   role: ['FIGHTER', 'EW', 'AEW', 'HELO', 'TRANSPORT', 'UAV'],
@@ -164,7 +165,7 @@ export async function collectContentStrings() {
  * deployment objective labels and the tutorial's step titles and bodies.
  */
 const TEXT_FIELD = /\b(?:label|title|body|domain|effect|delegation|good|bad):\s*'((?:[^'\\]|\\.)*)'/g;
-const TEXT_FIELD_FILES = ['src/core/deployment.ts', 'src/ui/tutorial.ts', 'src/core/council.ts', 'src/core/alerts.ts', 'src/core/operations.ts'];
+const TEXT_FIELD_FILES = ['src/core/deployment.ts', 'src/ui/tutorial.ts', 'src/core/council.ts', 'src/core/alerts.ts', 'src/core/operations.ts', 'src/ui/commands.ts'];
 
 /** Scrape translating call sites out of the source. */
 export function collectUiStrings(root = 'src') {
@@ -302,6 +303,13 @@ export const INDIRECT_UI = [
   'UP FROM THE HANGAR',
   'DOWN TO THE HANGAR',
   'AUTO-PLAY: ON',
+  // Two-step buttons and the menu's sound switch, chosen by a ternary.
+  'END DAY',
+  'END IT ANYWAY',
+  'RELIEVE',
+  'CONFIRM: RELIEVE?',
+  'SOUND ON',
+  'SOUND OFF',
   'AUTO-PLAY: OFF',
   'RUNNING IT',
   'LET THEM RUN IT',

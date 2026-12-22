@@ -16,7 +16,6 @@ export const FR: Record<string, string> = {
   TEMPO: 'RYTHME',
   SAVE: 'SAUVEGARDER',
   'END DAY': 'FIN DE JOURNÉE',
-  'END DAY ({n} PENDING)': 'FIN DE JOURNÉE ({n} EN ATTENTE)',
   'DAY {n}': 'JOUR {n}',
   'DAY {n} COMPLETE': 'JOUR {n} TERMINÉ',
   'BEGIN DAY {n}': 'COMMENCER LE JOUR {n}',
@@ -52,8 +51,6 @@ export const FR: Record<string, string> = {
     'Commandez un porte-avions nucléaire, un jour à la fois. Le navire est l’interface : parcourez les ponts, inspectez les locaux et dirigez les femmes et les hommes qui le font fonctionner. Chaque décision a un coût.',
   'A seed makes a campaign reproducible — the same seed and the same decisions replay exactly.':
     'Une graine rend la campagne reproductible — même graine et mêmes décisions rejouent à l’identique.',
-  'DRAG to pan · WHEEL to zoom · SHIFT+WHEEL or ↑↓ to change deck · CLICK a room, person or aircraft':
-    'GLISSER pour déplacer · MOLETTE pour zoomer · MAJ+MOLETTE ou ↑↓ pour changer de pont · CLIC sur un local, une personne ou un aéronef',
 
   // Metrics (bottom bar)
   'metric|AIRCRAFT': 'AÉRONEFS',
@@ -607,7 +604,6 @@ export const FR: Record<string, string> = {
   TASKING: 'ORDRES DE VOL',
   'AIR TASKING ORDER': 'ORDRE DE VOL DU JOUR',
   'TODAY’S TASKING': 'AFFECTATIONS DU JOUR',
-  'DUTY BOARD': 'TABLEAU DE SERVICE',
   'OBJECTIVE COVER': 'COUVERTURE OBJECTIF',
   'TASKED TO FLY': 'EN VOL PRÉVU',
   'ON DECK ALERT': 'EN ALERTE PONT',
@@ -618,8 +614,6 @@ export const FR: Record<string, string> = {
   'AUTO-ASSIGN': 'RÉPARTITION AUTO',
   'ALL ON ALERT': 'TOUS EN ALERTE',
   'STAND DOWN THE WING': 'METTRE LE GROUPE AU REPOS',
-  'ORDERS OF THE DAY': 'ORDRES DU JOUR',
-  'DECISIONS PENDING': 'DÉCISIONS EN ATTENTE',
   'Sortie contribution': 'Contribution en sorties',
   'Deck capacity': 'Capacité du pont',
   tasked: 'prévus',
@@ -675,8 +669,6 @@ export const FR: Record<string, string> = {
     'Une couverture supérieure à 100 % accélère la mission ; en dessous, la progression ralentit d’autant. C’est le principal levier dont vous disposez chaque jour.',
   'The deck, not the hangar, is the limit here. Raising operational tempo turns more sorties — at the cost of fatigue and wear.':
     'C’est le pont, et non le hangar, qui limite ici. Augmenter le rythme opérationnel permet plus de sorties — au prix de la fatigue et de l’usure.',
-  'Click a duty to assign it. A greyed duty is one this airframe cannot usefully fly.':
-    'Cliquez sur un service pour l’affecter. Un service grisé est un service que cet appareil ne peut pas assurer utilement.',
   'Little progress — the air tasking order did not cover the objective.':
     'Peu de progrès — l’ordre de vol ne couvrait pas l’objectif.',
   '{n} tasked airframes are not mission capable and will not launch':
@@ -1748,8 +1740,6 @@ export const FR: Record<string, string> = {
   'Press END DAY. The ship resolves the day and reports back, including why readiness moved. Tired crews make mistakes: the WATCH BILL in the sidebar sets how each department rotates its people through rest.':
     'Appuyez sur FIN DE JOURNÉE. Le navire résout la journée et fait son rapport, y compris pourquoi la disponibilité a bougé. Un équipage fatigué commet des erreurs : la ROTATION DES QUARTS, dans la colonne de droite, règle la façon dont chaque service fait reposer ses marins.',
   'YOUR ORDERS': 'VOS ORDRES',
-  'Your orders are always here. Two successful operations win the deployment; morale, readiness and prestige on the last day earn the stars. Good hunting, Captain.':
-    'Vos ordres sont toujours ici. Deux opérations réussies remportent le déploiement ; le moral, la disponibilité et le prestige du dernier jour rapportent les étoiles. Bonne chasse, commandant.',
 
   // =========================================================================
   // Watch bill, the passage, why readiness moved
@@ -2574,4 +2564,129 @@ export const FR: Record<string, string> = {
     '{list} — l’opération en aura besoin reposés pour : {duty}',
   'Rest the airframes {title} depends on for {duty}: {list}. WORK-UPS ON PASSAGE leaves them out.':
     'Laissez au repos les appareils dont {title} dépend pour {duty} : {list}. L’ENTRAÎNEMENT EN TRANSIT les épargne.',
+
+  // ------------------------------------------- commands, menus and shortcuts
+  'END IT ANYWAY':
+    'FINIR QUAND MÊME',
+  '{n} decisions still to answer today':
+    '{n} décision(s) encore à prendre aujourd’hui',
+  'Every decision is answered: end the day (Enter)':
+    'Toutes les décisions sont prises : finir la journée (Entrée)',
+  'The end of every day also saves by itself':
+    'Chaque fin de journée sauvegarde aussi toute seule',
+  'CLICK a room, person or aircraft · DRAG to pan · WHEEL to zoom · ↑↓ to change deck · H for every control':
+    'CLIC sur un local, une personne ou un aéronef · GLISSER pour déplacer · MOLETTE pour zoomer · ↑↓ pour changer de pont · H pour toutes les commandes',
+  '1 decision is still unanswered. Left alone, it takes its default.':
+    '1 décision attend encore. Sans réponse, le choix par défaut s’applique.',
+  '{n} decisions are still unanswered. Left alone, each takes its default.':
+    '{n} décisions attendent encore. Sans réponse, le choix par défaut s’applique.',
+  'Close (Esc)':
+    'Fermer (Échap)',
+  'In medical care until fit again':
+    'En soins jusqu’à son rétablissement',
+  'Away on a course until it ends':
+    'En stage jusqu’à la fin de la formation',
+  'On leave':
+    'En permission',
+  'To be promoted: {list}':
+    'Pour être promu : {list}',
+  'TODAY’S DUTY':
+    'SERVICE DU JOUR',
+  'Only alongside, in port':
+    'Seulement à quai, au port',
+  'No berth left aboard':
+    'Plus de couchette libre à bord',
+  'Stores already full':
+    'Réserves déjà pleines',
+  'This type cannot fly it':
+    'Ce type d’appareil ne peut pas l’assurer',
+  'Not mission capable today':
+    'Appareil indisponible aujourd’hui',
+  'MENU':
+    'MENU',
+  'Controls, sound, language, saves (Esc)':
+    'Commandes, son, langue, sauvegardes (Échap)',
+  'CONTROLS':
+    'COMMANDES',
+  'SAVE AND RETURN TO TITLE':
+    'SAUVEGARDER ET REVENIR AU TITRE',
+  '{n} of {total} shown':
+    '{n} affichés sur {total}',
+  ALL: 'TOUS',
+  'SHOW EVERYONE':
+    'AFFICHER TOUT LE MONDE',
+  'Deck above (↑)':
+    'Pont supérieur (↑)',
+  'Deck below (↓)':
+    'Pont inférieur (↓)',
+  'Fit the whole deck in view (F)':
+    'Cadrer tout le pont (F)',
+  'ROOMS ({n})':
+    'LOCAUX ({n})',
+  'Go to this room':
+    'Aller à ce local',
+  'WHAT EACH DUTY DOES':
+    'À QUOI SERT CHAQUE SERVICE',
+  'AIR WING':
+    'GROUPE AÉRIEN',
+  'Click a duty to assign it. Green helps today’s operation; greyed is out of reach — hover to see why.':
+    'Cliquez sur un service pour l’affecter. En vert : utile à l’opération en cours ; grisé : impossible — survolez pour savoir pourquoi.',
+  'Close this and inspect the aircraft':
+    'Fermer et inspecter l’appareil',
+  'No campaign saved in this browser yet':
+    'Aucune campagne sauvegardée dans ce navigateur',
+  'Your orders are always here. Two successful operations win the deployment; morale, readiness and prestige on the last day earn the stars. Press H at any time for every control. Good hunting, Captain.':
+    'Vos ordres sont toujours ici. Deux opérations réussies suffisent à gagner le déploiement ; moral, disponibilité et prestige au dernier jour rapportent les étoiles. La touche H affiche toutes les commandes à tout moment. Bonne chasse, Commandant.',
+  'Your department heads: their advice, and what they may run for you':
+    'Vos chefs de service : leurs avis, et ce que vous leur confiez',
+  'Who flies what today: the air tasking order':
+    'Qui vole et pour quoi aujourd’hui : l’ordre de vol',
+  'Everyone aboard: search, sort and find a person':
+    'Tout l’équipage : chercher, trier, retrouver quelqu’un',
+  'The operations on offer, or the one in hand':
+    'Les opérations proposées, ou celle en cours',
+  'Buy aircraft, equipment and stores, upgrade the ship, recruit':
+    'Acheter appareils, matériel et vivres, améliorer le navire, recruter',
+  'THE SHIP':
+    'LE NAVIRE',
+  'Inspect a room, a person or an aircraft':
+    'Inspecter un local, une personne ou un aéronef',
+  'Move the view':
+    'Déplacer la vue',
+  'Zoom toward the cursor':
+    'Zoomer vers le curseur',
+  'Go up or down a deck':
+    'Monter ou descendre d’un pont',
+  'Go straight to a deck':
+    'Aller directement à un pont',
+  'Fit the whole deck in view':
+    'Cadrer tout le pont',
+  'MENUS':
+    'MENUS',
+  'THE DAY':
+    'LA JOURNÉE',
+  'What needs attending to: decisions and alerts':
+    'Ce qui est à traiter : décisions et alertes',
+  'The journal: what happened, day by day':
+    'Le journal : ce qui s’est passé, jour par jour',
+  'End the day, once every decision is answered':
+    'Finir la journée, une fois toutes les décisions prises',
+  'Go back or close; with nothing open, the game menu':
+    'Revenir ou fermer ; si rien n’est ouvert, le menu du jeu',
+  'This list':
+    'Cette liste',
+  'key|CLICK':
+    'CLIC',
+  'key|DRAG':
+    'GLISSER',
+  'key|WHEEL':
+    'MOLETTE',
+  'key|SHIFT+WHEEL':
+    'MAJ+MOLETTE',
+  'key|ENTER':
+    'ENTRÉE',
+  'key|ESC':
+    'ÉCHAP',
+  'CONFIRM: RELIEVE?':
+    'CONFIRMER ?',
 };

@@ -32,6 +32,7 @@ import {
   bar,
   button,
   clear,
+  disableWith,
   div,
   formatCredits,
   note,
@@ -49,13 +50,17 @@ import { Modal } from './modal';
 // ===========================================================================
 
 export class DockyardModal {
-  private modal = new Modal(true);
+  private modal = new Modal(true, true);
   private tab: 'upgrades' | 'aircraft' | 'equipment' | 'recruit' | 'stores' = 'upgrades';
 
   constructor(private api: GameApi) {}
 
   get root(): HTMLDivElement {
     return this.modal.root;
+  }
+
+  get isOpen(): boolean {
+    return this.modal.isOpen;
   }
 
   close(): void {
@@ -122,6 +127,14 @@ export class DockyardModal {
     else if (this.tab === 'equipment') this.renderEquipment(state);
     else if (this.tab === 'recruit') this.renderRecruit(state);
     else this.renderStores(state);
+  }
+
+  /** Why the ship cannot buy this today, or null when it can. */
+  private blocked(state: GameState, credits: number, prestige: number): string | null {
+    if (!isInPort(state)) return t('Only alongside, in port');
+    if (state.credits < credits) return t('Insufficient credits');
+    if (state.prestige < prestige) return t('Insufficient prestige');
+    return null;
   }
 
   /** Orders in transit, shown on every tab so spending stays visible. */
@@ -306,7 +319,7 @@ export class DockyardModal {
       const lvlRow = div('attr-row');
       append(
         lvlRow,
-        span('attr-label', 'Level'),
+        span('attr-label', t('Level')),
         bar(u.level, undefined, u.maxLevel),
         span('attr-value', String(u.level)),
       );
@@ -322,7 +335,8 @@ export class DockyardModal {
           ),
         );
         const actions = div('btn-row');
-        const b = button('UPGRADE', u.affordable ? 'primary' : '', () => {
+        const open = u.affordable && isInPort(state);
+        const b = button('UPGRADE', open ? 'primary' : '', () => {
           if (purchaseUpgrade(state, u.id)) {
             this.api.toast(
               tf('{name} upgraded to level {level}', { name: t(u.name), level: u.level + 1 }),
@@ -331,9 +345,11 @@ export class DockyardModal {
             this.render();
           }
         });
-        b.disabled = !u.affordable;
+        const why = this.blocked(state, u.costCredits!, u.costPrestige!);
+        disableWith(b, why);
         append(actions, b);
         append(card, actions);
+        if (why) append(card, noteRaw(`· ${why}`));
       } else {
         append(card, note('Fully upgraded.'));
       }
@@ -397,22 +413,22 @@ export class DockyardModal {
         ),
       );
 
-      const affordable =
-        state.prestige >= cand.costPrestige &&
-        state.credits >= cand.costCredits &&
-        state.crew.length < crewCapacity(state);
+      const why =
+        this.blocked(state, cand.costCredits, cand.costPrestige) ??
+        (state.crew.length >= crewCapacity(state) ? t('No berth left aboard') : null);
 
       const actions = div('btn-row');
-      const b = button('RECRUIT', affordable ? 'primary' : '', () => {
+      const b = button('RECRUIT', why === null ? 'primary' : '', () => {
         if (recruit(state, new Rng(state.seed + state.day * 31 + cand.name.length), cand.id)) {
           this.api.toast(tf('{name} has reported aboard', { name: cand.name }));
           this.api.refresh();
           this.render();
         }
       });
-      b.disabled = !affordable;
+      disableWith(b, why);
       append(actions, b);
       append(card, actions);
+      if (why) append(card, noteRaw(`· ${why}`));
       append(cards, card);
     }
     append(this.modal.body, cards);
@@ -434,7 +450,7 @@ export class DockyardModal {
       const row = div('attr-row');
       append(
         row,
-        span('attr-label', 'Level'),
+        span('attr-label', t('Level')),
         bar(state.supplies[key]),
         span('attr-value', String(Math.round(state.supplies[key]))),
       );
@@ -455,8 +471,11 @@ export class DockyardModal {
             this.api.toast(t('Cannot purchase — insufficient credits or already full'));
           }
         });
-        b.disabled =
-          state.credits < cost || state.supplies[key] >= state.suppliesMax[key] - 0.5;
+        disableWith(
+          b,
+          this.blocked(state, cost, 0) ??
+            (state.supplies[key] >= state.suppliesMax[key] - 0.5 ? t('Stores already full') : null),
+        );
         append(actions, b);
       }
       append(card, actions);

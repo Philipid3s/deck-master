@@ -133,6 +133,8 @@ export class DeckView {
     const clamped = Math.max(1, Math.min(DECKS.length, index));
     if (clamped === this.deckIndex) return;
     this.deckIndex = clamped;
+    // What was under the cursor belongs to the deck just left.
+    this.hover = null;
     this.onDeckChange?.(clamped);
   }
 

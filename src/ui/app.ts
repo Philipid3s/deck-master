@@ -31,8 +31,11 @@ import { MissionModal } from './missionModal';
 import { RosterModal } from './rosterModal';
 import { SummaryModal } from './summaryModal';
 import { PostPickerModal, TrainingPickerModal } from './pickerModals';
-import { append, button, clear, div, span } from './dom';
-import { LOCALES, LOCALE_NAMES, getLocale, onLocaleChange, setLocale, t, tf, tnote } from '../i18n';
+import { append, button, clear, div, keycap, span } from './dom';
+import { onLocaleChange, t, tf, tnote } from '../i18n';
+import { PANEL_COMMANDS, keyCommand, type PanelId } from './commands';
+import { ControlsModal, GameMenu } from './gameMenu';
+import { Modal } from './modal';
 import { shipAudio } from './audio';
 import { DebriefModal, renderDeploymentPanel } from './deployment';
 import { Tutorial, tutorialSeen } from './tutorial';
@@ -73,7 +76,6 @@ export class App implements GameApi {
   private council!: CouncilModal;
 
   private hudDay!: HTMLElement;
-  private hudPhase!: HTMLElement;
   private tempoButtons: HTMLButtonElement[] = [];
   private deckCaption!: HTMLDivElement;
   private readout!: HTMLDivElement;
@@ -81,8 +83,10 @@ export class App implements GameApi {
   private tooltip!: HTMLDivElement;
   private endDayBtn!: HTMLButtonElement;
   private saveBtn!: HTMLButtonElement;
-  private exportBtn!: HTMLButtonElement;
-  private soundBtn!: HTMLButtonElement;
+  private gameMenu!: GameMenu;
+  private controls!: ControlsModal;
+  /** END DAY was pressed over unanswered decisions; the next press means it. */
+  private endDayArmed = false;
   private ordersHost!: HTMLDivElement;
   private ordersPanel!: HTMLDivElement;
   private watchHost!: HTMLDivElement;
@@ -96,11 +100,9 @@ export class App implements GameApi {
   private stageHint!: HTMLDivElement;
   private legendHost!: HTMLDivElement;
   private statusBar!: HTMLDivElement;
-  private langButtons: HTMLButtonElement[] = [];
   private panelHeads = new Map<string, HTMLDivElement>();
-  private navButtons: [string, HTMLButtonElement][] = [];
+  private navButtons = new Map<PanelId, HTMLButtonElement>();
   private toastNode!: HTMLDivElement;
-  private toastTimer = 0;
 
   /**
    * Nothing in this game advances on its own. The turn is a day, and it only
@@ -135,8 +137,7 @@ export class App implements GameApi {
     const topbar = div('topbar');
     append(topbar, span('ship', this.gameState.shipName));
     this.hudDay = span('day', '');
-    this.hudPhase = span('phase', '');
-    append(topbar, this.hudDay, this.hudPhase);
+    append(topbar, this.hudDay);
 
     const tempoWrap = div('tempo-group');
     this.tempoButtons = TEMPOS.map((t) => {
@@ -152,42 +153,29 @@ export class App implements GameApi {
 
     append(topbar, div('spacer'));
 
-    // Language toggle, mirroring the tempo control's styling.
-    const langWrap = div('tempo-group');
-    this.langButtons = LOCALES.map((code) => {
-      const b = document.createElement('button');
-      b.textContent = code.toUpperCase();
-      b.title = LOCALE_NAMES[code];
-      b.addEventListener('click', () => setLocale(code));
-      langWrap.appendChild(b);
-      return b;
-    });
-    append(topbar, langWrap);
-
     // The journal: the ship's log.
     this.journal = new JournalPanel(() => this.gameState);
     append(topbar, this.journal.button);
     document.body.appendChild(this.journal.root);
 
-    this.soundBtn = button('', '', () => {
-      shipAudio.unlock();
-      shipAudio.setMuted(!shipAudio.muted);
-      this.renderStaticChrome();
-    });
-    this.soundBtn.classList.add('sound-toggle');
-    append(topbar, this.soundBtn);
-
     this.saveBtn = button('SAVE', '', () => {
       if (saveGame(this.gameState)) this.toast('Campaign saved');
       else this.toast('Could not save — browser storage unavailable');
     });
-    // The same campaign as a file, to keep or to carry to another browser.
-    this.exportBtn = button('EXPORT', '', () => {
-      downloadSave(this.gameState);
-      this.toast(tf('Campaign written to {file}', { file: saveFileName(this.gameState) }));
+    this.gameMenu = new GameMenu({
+      help: () => this.controls.open(),
+      // The same campaign as a file, to keep or to carry to another browser.
+      exportSave: () => {
+        downloadSave(this.gameState);
+        this.toast(tf('Campaign written to {file}', { file: saveFileName(this.gameState) }));
+      },
+      toTitle: () => {
+        if (saveGame(this.gameState)) location.reload();
+        else this.toast('Could not save — browser storage unavailable');
+      },
     });
-    append(topbar, this.saveBtn, this.exportBtn);
-    this.endDayBtn = button('END DAY', 'primary', () => this.endDay());
+    append(topbar, this.saveBtn, this.gameMenu.root);
+    this.endDayBtn = button('END DAY', 'primary end-day', () => this.requestEndDay());
     append(topbar, this.endDayBtn);
 
     // ---- Carrier status -------------------------------------------------
@@ -259,17 +247,16 @@ export class App implements GameApi {
     // ---- Bottom bar -----------------------------------------------------
     const bottombar = div('bottombar');
     this.bottomMetrics = div();
-    this.bottomMetrics.style.display = 'flex';
-    this.bottomMetrics.style.alignItems = 'center';
+    this.bottomMetrics.className = 'metrics';
     append(bottombar, this.bottomMetrics, div('spacer'));
-    this.navButtons = [
-      ['COUNCIL', button('COUNCIL', '', () => this.openCouncil())],
-      ['TASKING', button('TASKING', '', () => this.openTasking())],
-      ['STAFF', button('STAFF', '', () => this.openRoster())],
-      ['MISSIONS', button('MISSIONS', '', () => this.openMissions())],
-      ['DEVELOPMENT', button('DEVELOPMENT', '', () => this.openDockyard())],
-    ];
-    append(bottombar, ...this.navButtons.map(([, b]) => b));
+    const nav = div('nav-group');
+    for (const cmd of PANEL_COMMANDS) {
+      const b = button(cmd.label, 'nav', () => this.togglePanel(cmd.id));
+      b.dataset.panel = cmd.id;
+      this.navButtons.set(cmd.id, b);
+      append(nav, b);
+    }
+    append(bottombar, nav);
 
     append(this.host, topbar, this.statusBar, main, bottombar);
 
@@ -314,6 +301,7 @@ export class App implements GameApi {
       () => location.reload(),
     );
 
+    this.controls = new ControlsModal();
     append(
       document.body,
       this.roster.root,
@@ -327,20 +315,25 @@ export class App implements GameApi {
       this.crewPicker.root,
       this.debrief.root,
       this.council.root,
+      this.controls.root,
     );
 
-    this.toastNode = div('tooltip');
-    this.toastNode.style.left = '50%';
-    this.toastNode.style.top = '64px';
-    this.toastNode.style.transform = 'translateX(-50%)';
-    this.toastNode.style.textAlign = 'center';
-    append(stage, this.toastNode);
+    // Above the dialogs, where most of the actions it answers are taken.
+    this.toastNode = div('toast');
+    this.toastNode.setAttribute('role', 'status');
+    append(document.body, this.toastNode);
 
     this.attachKeys();
     // Every button answers with a soft tick.
     document.addEventListener('click', (e) => {
-      if (e.target instanceof Element && e.target.closest('button')) shipAudio.click();
-    });
+      const pressed = e.target instanceof Element ? e.target.closest('button') : null;
+      if (!pressed) return;
+      shipAudio.click();
+      // After a mouse click a button keeps the focus, and would then catch
+      // the next Enter meant for END DAY. Keyboard presses (detail 0) keep it.
+      if (e.detail > 0 && document.activeElement === pressed) pressed.blur();
+      // Captured, so it also sees the menus that keep their clicks to themselves.
+    }, true);
     globalThis.addEventListener('resize', () => {
       this.deckView.resize();
       this.deckView.fitDeck();
@@ -367,74 +360,109 @@ export class App implements GameApi {
 
   private attachKeys(): void {
     globalThis.addEventListener('keydown', (e) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      const command = keyCommand(e);
 
       // The flight-operations sequence: any of the usual keys skips it.
       if (this.deckView.showRunning) {
-        if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
+        if (command?.kind === 'endDay' || command?.kind === 'escape' || e.key === ' ') {
           e.preventDefault();
           this.deckView.skipShow();
         }
         return;
       }
+      if (!command) return;
 
-      // With a dialog up, Escape closes it and nothing else reaches the deck.
-      const dialogs = document.querySelectorAll<HTMLButtonElement>('.overlay:not(.hidden) .close-x');
-      if (dialogs.length > 0) {
-        if (e.key === 'Escape') dialogs[dialogs.length - 1]!.click();
+      // While typing or choosing in a field, only Escape is ours.
+      const target = e.target;
+      const inField = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
+      if (inField && command.kind !== 'escape') return;
+      // A focused button answers Enter itself.
+      if (command.kind === 'endDay' && target instanceof HTMLButtonElement) return;
+
+      const dialog = Modal.top();
+      if (dialog) {
+        if (command.kind === 'escape') {
+          e.preventDefault();
+          dialog.escape();
+        } else if (command.kind === 'panel' && dialog.hub) {
+          // From one main menu straight to the next; the same key closes it.
+          this.togglePanel(command.panel);
+        } else if (command.kind === 'help' && this.controls.isOpen) {
+          e.preventDefault();
+          this.controls.close();
+        }
         return;
       }
 
-      switch (e.key) {
-        case 'ArrowUp':
-          e.preventDefault();
-          this.deckView.setDeck(this.deckView.deckIndex - 1);
-          this.renderDeckCaption();
+      e.preventDefault();
+      switch (command.kind) {
+        case 'panel':
+          this.togglePanel(command.panel);
           break;
-        case 'ArrowDown':
-          e.preventDefault();
-          this.deckView.setDeck(this.deckView.deckIndex + 1);
-          this.renderDeckCaption();
+        case 'deck':
+          this.goToDeck(command.deck);
           break;
-        case 'Escape':
-          if (this.alertMenu.isOpen) this.alertMenu.setOpen(false);
-          else if (this.journal.isOpen) this.journal.toggle(false);
-          else if (this.context.isOpen) this.closeContext();
+        case 'deckStep':
+          this.goToDeck(this.deckView.deckIndex + command.by);
           break;
-        case 'j':
-        case 'J':
-          this.journal.toggle();
-          break;
-        case 'Enter':
-          if (this.gameState.pendingEvents.length === 0) this.endDay();
-          break;
-        case 'f':
-        case 'F':
+        case 'fit':
           this.deckView.fitDeck();
           break;
-        case 's':
-        case 'S':
-          this.openRoster();
+        case 'alerts':
+          this.journal.toggle(false);
+          this.alertMenu.setOpen(!this.alertMenu.isOpen);
           break;
-        case 'm':
-        case 'M':
-          this.openMissions();
+        case 'journal':
+          this.alertMenu.setOpen(false);
+          this.journal.toggle();
           break;
-        case 'a':
-        case 'A':
-          this.openTasking();
+        case 'help':
+          this.controls.open();
           break;
-        case 'c':
-        case 'C':
-          this.openCouncil();
+        case 'endDay':
+          if (!e.repeat) this.endDayByKey();
           break;
-        default:
-          if (e.key >= '1' && e.key <= '8') {
-            this.deckView.setDeck(Number(e.key));
-            this.renderDeckCaption();
-          }
+        case 'escape':
+          if (this.gameMenu.isOpen) this.gameMenu.setOpen(false);
+          else if (this.alertMenu.isOpen) this.alertMenu.setOpen(false);
+          else if (this.journal.isOpen) this.journal.toggle(false);
+          else if (this.context.isOpen) this.closeContext();
+          else this.gameMenu.setOpen(true);
+          break;
       }
     });
+  }
+
+  private goToDeck(index: number): void {
+    this.deckView.setDeck(index);
+    this.renderDeckCaption();
+  }
+
+  /** The main menus, which share the bottom bar and replace one another. */
+  private panel(id: PanelId): { isOpen: boolean; open(): void; close(): void } {
+    switch (id) {
+      case 'council':
+        return this.council;
+      case 'tasking':
+        return this.tasking;
+      case 'roster':
+        return this.roster;
+      case 'missions':
+        return this.missions;
+      case 'development':
+        return this.dockyard;
+    }
+  }
+
+  /** Open a main menu in place of whichever one is up, or close it. */
+  private togglePanel(id: PanelId): void {
+    const wasOpen = this.panel(id).isOpen;
+    this.closePanels();
+    if (!wasOpen) this.panel(id).open();
+  }
+
+  private closePanels(): void {
+    for (const cmd of PANEL_COMMANDS) this.panel(cmd.id).close();
   }
 
   // =======================================================================
@@ -456,11 +484,7 @@ export class App implements GameApi {
     this.tutorial?.tick();
     this.miniMap.frame(this.deckView.deckIndex, dt);
     this.renderTooltip();
-
-    if (this.toastTimer > 0) {
-      this.toastTimer -= dt;
-      if (this.toastTimer <= 0) this.toastNode.classList.remove('show');
-    }
+    for (const [id, b] of this.navButtons) b.classList.toggle('active', this.panel(id).isOpen);
 
     requestAnimationFrame(this.loop);
   };
@@ -470,6 +494,7 @@ export class App implements GameApi {
   // =======================================================================
 
   refresh(): void {
+    this.endDayArmed = false;
     this.miniMap.setState(this.gameState);
     this.renderStaticChrome();
     renderLegend(this.legendHost);
@@ -503,10 +528,21 @@ export class App implements GameApi {
     this.journal.render();
     shipAudio.setShip(this.gameState.status, computeTasking(this.gameState).flyable > 0);
     this.endDayBtn.disabled = this.gameState.campaignEnd !== null;
-    this.endDayBtn.textContent =
-      this.gameState.pendingEvents.length > 0
-        ? tf('END DAY ({n} PENDING)', { n: this.gameState.pendingEvents.length })
-        : t('END DAY');
+    this.renderEndDay();
+  }
+
+  /** The button carries the count of what is still unanswered. */
+  private renderEndDay(): void {
+    const n = this.gameState.pendingEvents.length;
+    clear(this.endDayBtn);
+    this.endDayBtn.classList.toggle('armed', this.endDayArmed);
+    append(this.endDayBtn, document.createTextNode(t(this.endDayArmed ? 'END IT ANYWAY' : 'END DAY')));
+    if (n > 0) append(this.endDayBtn, span('count', String(n)));
+    else append(this.endDayBtn, keycap('↵'));
+    this.endDayBtn.title =
+      n > 0
+        ? tf('{n} decisions still to answer today', { n })
+        : t('Every decision is answered: end the day (Enter)');
   }
 
   /**
@@ -518,31 +554,30 @@ export class App implements GameApi {
     if (Math.abs(inset - this.deckView.insetBottom) < 24) return;
     this.deckView.insetBottom = inset;
     this.deckView.fitDeck();
+    this.renderDeckCaption();
   }
 
   /** Chrome that is not rebuilt every refresh but must follow the language. */
   private renderStaticChrome(): void {
     this.tempoLabel.textContent = t('TEMPO');
     this.saveBtn.textContent = t('SAVE');
-    this.exportBtn.textContent = t('EXPORT');
-    this.exportBtn.title = t('Download the campaign as a file');
-    this.soundBtn.textContent = shipAudio.muted ? t('SOUND OFF') : t('SOUND ON');
-    this.soundBtn.title = t('Toggle ambient sound');
+    this.saveBtn.title = t('The end of every day also saves by itself');
+    this.gameMenu.render();
     this.stageHint.textContent = t(
-      'DRAG to pan · WHEEL to zoom · SHIFT+WHEEL or ↑↓ to change deck · CLICK a room, person or aircraft',
+      'CLICK a room, person or aircraft · DRAG to pan · WHEEL to zoom · ↑↓ to change deck · H for every control',
     );
     this.tempoButtons.forEach((b, i) => {
       b.textContent = t(TEMPOS[i]!.toUpperCase(), 'tempo');
       b.title = t(tempoTooltip(TEMPOS[i]!));
     });
-    this.langButtons.forEach((b, i) => {
-      b.classList.toggle('active', LOCALES[i] === getLocale());
-    });
     for (const [key, node] of this.panelHeads) {
       node.textContent = t(key);
     }
-    for (const [key, node] of this.navButtons) {
-      node.textContent = t(key);
+    for (const cmd of PANEL_COMMANDS) {
+      const b = this.navButtons.get(cmd.id)!;
+      b.textContent = t(cmd.label);
+      b.title = t(cmd.body);
+      append(b, keycap(cmd.key));
     }
   }
 
@@ -551,12 +586,28 @@ export class App implements GameApi {
     this.hudDay.textContent = isDeployment(this.gameState)
       ? tf('DAY {n} / {total}', { n: Math.min(this.gameState.day, DEPLOYMENT_DAYS), total: DEPLOYMENT_DAYS })
       : tf('DAY {n}', { n: this.gameState.day });
-    this.hudPhase.textContent =
-      this.gameState.pendingEvents.length > 0 ? t('DECISIONS PENDING') : t('ORDERS OF THE DAY');
   }
 
   private renderDeckCaption(): void {
-    renderDeckCaption(this.deckCaption, this.deckView.deckIndex, this.gameState);
+    renderDeckCaption(this.deckCaption, this.deckView.deckIndex, this.gameState, this.roomsShown(), {
+      step: (by) => this.goToDeck(this.deckView.deckIndex + by),
+      fit: () => this.deckView.fitDeck(),
+      room: (id) => this.focusRoom(id),
+      toggleRooms: () => {
+        this.roomList = !this.roomsShown();
+        this.renderDeckCaption();
+      },
+    });
+  }
+
+  /**
+   * The list of rooms folds away by itself while decision cards squeeze the
+   * ship, so it does not lie over the aircraft; the player's choice wins.
+   */
+  private roomList: boolean | null = null;
+
+  private roomsShown(): boolean {
+    return this.roomList ?? this.deckView.insetBottom === 0;
   }
 
   private renderReadout(): void {
@@ -580,6 +631,9 @@ export class App implements GameApi {
     if (this.roster.isOpen) this.roster.render();
     if (this.tasking.isOpen) this.tasking.render();
     if (this.council.isOpen) this.council.render();
+    if (this.missions.isOpen) this.missions.render();
+    if (this.dockyard.isOpen) this.dockyard.render();
+    this.controls.render();
   }
 
   private lastMouse = { x: 0, y: 0 };
@@ -788,6 +842,43 @@ export class App implements GameApi {
     this.refresh();
   }
 
+  /**
+   * END DAY over unanswered decisions costs something: each falls back to
+   * its default. The first press says so and shows them; the second does it.
+   */
+  private requestEndDay(): void {
+    const n = this.gameState.pendingEvents.length;
+    if (n > 0 && !this.endDayArmed && !this.gameState.campaignEnd) {
+      this.showUnanswered(n);
+      this.endDayArmed = true;
+      this.renderEndDay();
+      globalThis.setTimeout(() => {
+        if (!this.endDayArmed) return;
+        this.endDayArmed = false;
+        this.renderEndDay();
+      }, 8000);
+      return;
+    }
+    this.endDay();
+  }
+
+  /** Enter never gives up a decision: it only points at what is waiting. */
+  private endDayByKey(): void {
+    const n = this.gameState.pendingEvents.length;
+    if (n > 0) this.showUnanswered(n);
+    else this.endDay();
+  }
+
+  private showUnanswered(n: number): void {
+    this.events.expand();
+    this.frameAroundEvents();
+    this.toast(
+      n === 1
+        ? t('1 decision is still unanswered. Left alone, it takes its default.')
+        : tf('{n} decisions are still unanswered. Left alone, each takes its default.', { n }),
+    );
+  }
+
   private acceptMission(id: string): void {
     if (startMission(this.gameState, id)) {
       this.toast('Mission accepted');
@@ -950,10 +1041,16 @@ export class App implements GameApi {
   }
 
   toast(message: string): void {
-    clear(this.toastNode);
-    append(this.toastNode, div('tip-title', t(message)));
+    // Several things said at once are all readable: a decision often has
+    // more than one consequence. Each line leaves in its own time.
+    const line = div('toast-line', t(message));
+    append(this.toastNode, line);
+    while (this.toastNode.childElementCount > 4) this.toastNode.firstChild!.remove();
     this.toastNode.classList.add('show');
-    this.toastTimer = 3.4;
+    globalThis.setTimeout(() => {
+      line.remove();
+      this.toastNode.classList.toggle('show', this.toastNode.childElementCount > 0);
+    }, 4200);
   }
 }
 
@@ -978,7 +1075,7 @@ function tempoTooltip(t: Tempo): string {
     case 'low':
       return 'Less fatigue, less wear, fewer accidents — slower mission progress.';
     case 'normal':
-      return 'Balanced.';
+      return 'Balanced';
     case 'high':
       return 'Faster progress and more sorties, at the cost of fatigue, wear and accident risk.';
     case 'maximum':

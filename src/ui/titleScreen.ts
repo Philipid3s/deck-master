@@ -1,10 +1,11 @@
 import type { CampaignMode, GameState } from '../core/types';
 import { newCampaign } from '../core/newGame';
-import { hasSave, loadAutosave, loadGame } from '../core/save';
+import { loadLatest } from '../core/save';
+import { DEPLOYMENT_DAYS, isDeployment } from '../core/deployment';
 import { pickSaveFile } from './saveFile';
 import { shipAudio } from './audio';
-import { append, button, div, note, span } from './dom';
-import { LOCALES, LOCALE_NAMES, getLocale, onLocaleChange, setLocale, t } from '../i18n';
+import { append, button, disableWith, div, note, span } from './dom';
+import { LOCALES, LOCALE_NAMES, getLocale, onLocaleChange, setLocale, t, tf } from '../i18n';
 
 /**
  * The title screen: language, seed, and which campaign to play. Calls
@@ -26,14 +27,13 @@ export function showTitleScreen(host: HTMLElement, onStart: (state: GameState) =
 
   // The language picker sits on the title screen as well as the top bar,
   // so a French player never has to read an English menu to find it.
-  const langRow = div('btn-row');
+  const langRow = div('btn-row title-lang');
   const langButtons = LOCALES.map((code) =>
     button(LOCALE_NAMES[code], getLocale() === code ? 'primary' : '', () => {
       setLocale(code);
     }),
   );
   append(langRow, ...langButtons);
-  append(screen, langRow);
 
   const paintTitle = () => {
     blurb.textContent = t(
@@ -49,7 +49,15 @@ export function showTitleScreen(host: HTMLElement, onStart: (state: GameState) =
     });
     newBtn.textContent = t('NEW DEPLOYMENT — 30 DAYS');
     careerBtn.textContent = t('OPEN CAREER');
-    continueBtn.textContent = t('CONTINUE');
+    continueBtn.textContent = !saved
+      ? t('CONTINUE')
+      : `${t('CONTINUE')} — ${
+          isDeployment(saved)
+            ? tf('DAY {n} / {total}', { n: Math.min(saved.day, DEPLOYMENT_DAYS), total: DEPLOYMENT_DAYS })
+            : tf('DAY {n}', { n: saved.day })
+        }`;
+    disableWith(continueBtn, saved ? null : t('No campaign saved in this browser yet'));
+    seedInput.placeholder = t('random');
     importBtn.textContent = t('LOAD FROM FILE');
   };
   const stopWatching = onLocaleChange(paintTitle);
@@ -60,7 +68,6 @@ export function showTitleScreen(host: HTMLElement, onStart: (state: GameState) =
   seedInput.placeholder = t('random');
   seedInput.style.width = '120px';
   append(seedRow, seedLabel, seedInput);
-  append(screen, seedRow);
 
   const finish = (state: GameState) => {
     stopWatching();
@@ -72,7 +79,7 @@ export function showTitleScreen(host: HTMLElement, onStart: (state: GameState) =
     paintTitle();
   };
 
-  const actions = div('btn-row');
+  const actions = div('btn-row title-actions');
   const start = (mode: CampaignMode) => {
     shipAudio.unlock();
     const raw = seedInput.value.trim();
@@ -81,6 +88,9 @@ export function showTitleScreen(host: HTMLElement, onStart: (state: GameState) =
       : hashSeed(raw);
     finish(newCampaign(seed, mode));
   };
+  seedInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') start('deployment');
+  });
   // The deployment is the way in: thirty days, clear orders, a grade.
   // The open career is there for players who want the sandbox.
   const newBtn = button('NEW DEPLOYMENT — 30 DAYS', 'primary', () => start('deployment'));
@@ -88,11 +98,12 @@ export function showTitleScreen(host: HTMLElement, onStart: (state: GameState) =
 
   const continueBtn = button('CONTINUE', '', () => {
     shipAudio.unlock();
-    const loaded = loadGame() ?? loadAutosave();
+    const loaded = loadLatest();
     if (loaded) finish(loaded);
     else fail(() => t('No save found'));
   });
-  continueBtn.disabled = !hasSave() && loadAutosave() === null;
+  // A campaign in progress is what a returning player came for.
+  const saved = loadLatest();
 
   const importBtn = button('LOAD FROM FILE', '', () => {
     shipAudio.unlock();
@@ -104,9 +115,12 @@ export function showTitleScreen(host: HTMLElement, onStart: (state: GameState) =
     });
   });
 
-  append(actions, newBtn, careerBtn, continueBtn, importBtn);
+  if (saved) append(actions, continueBtn, newBtn, careerBtn, importBtn);
+  else append(actions, newBtn, careerBtn, continueBtn, importBtn);
+  continueBtn.classList.toggle('primary', saved !== null);
+  newBtn.classList.toggle('primary', saved === null);
   append(screen, actions);
-  append(screen, hint);
+  append(screen, seedRow, hint, langRow);
 
   paintTitle();
   host.appendChild(screen);

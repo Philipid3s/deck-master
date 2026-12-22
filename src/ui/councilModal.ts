@@ -17,7 +17,7 @@ import { seatFactor } from '../core/councilEffects';
 import { statusColor } from '../core/readiness';
 import { DEPARTMENTS } from '../data/specialties';
 import { officerPortraitElement, type OfficerSitter } from '../render/portrait';
-import { append, bar, button, clear, div, note, span } from './dom';
+import { append, bar, button, clear, confirmButton, div, note, span } from './dom';
 import { t, tf, tnote } from '../i18n';
 
 /** What the portrait renderer needs from an officer. */
@@ -70,7 +70,7 @@ function effectValue(state: GameState, seat: SeatId): { text: string; good: bool
  * from the candidates waiting ashore, but only alongside.
  */
 export class CouncilModal {
-  private modal = new Modal(true);
+  private modal = new Modal(true, true);
   private choosing: SeatId | null = null;
 
   constructor(private api: GameApi) {}
@@ -81,6 +81,10 @@ export class CouncilModal {
 
   get isOpen(): boolean {
     return this.modal.isOpen;
+  }
+
+  close(): void {
+    this.modal.close();
   }
 
   open(): void {
@@ -95,6 +99,12 @@ export class CouncilModal {
     const council = ensureCouncil(state);
     clear(this.modal.body);
     clear(this.modal.foot);
+    this.modal.back = this.choosing
+      ? () => {
+          this.choosing = null;
+          this.render();
+        }
+      : null;
 
     append(
       this.modal.body,
@@ -180,7 +190,7 @@ export class CouncilModal {
       if (o) {
         append(
           actions,
-          button('RELIEVE', 'danger', () => {
+          confirmButton('RELIEVE', 'CONFIRM: RELIEVE?', 'danger', () => {
             relieveOfficer(state, def.id);
             this.api.toast(tf('{name} relieved of duty', { name: o.name }));
             this.api.refresh();

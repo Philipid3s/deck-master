@@ -163,7 +163,10 @@ export class EventCards {
         choices.appendChild(b);
       });
 
-      append(card, head, body, adviceBlock, choices);
+      // The text scrolls when space is short; the choices never leave view.
+      const scroll = div('ec-scroll');
+      append(scroll, body, adviceBlock);
+      append(card, head, scroll, choices);
       append(row, card);
     });
   }

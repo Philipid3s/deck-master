@@ -1,7 +1,7 @@
 import type { GameState } from '../core/types';
 import { computeAlerts, type AlertAction } from '../core/alerts';
 import { eventDef } from '../data/events';
-import { append, clear, div, span } from './dom';
+import { append, clear, div, keycap, span } from './dom';
 import { t, tf, tnote } from '../i18n';
 
 /**
@@ -59,6 +59,7 @@ export class AlertDropdown {
       this.toggleBtn,
       span('at-icon', urgent ? '!' : total > 0 ? '⚑' : '✓'),
       span('at-label', total > 0 ? tf('{n} TO ATTEND TO', { n: total }) : t('ALL QUIET')),
+      keycap('T'),
       span('at-caret', this.open ? '▴' : '▾'),
     );
     this.toggleBtn.title = t('Decisions and alerts — click to see the list');
@@ -153,7 +154,7 @@ export class JournalPanel {
     const s = this.state();
     const unread = (s.journal ?? []).filter((e) => e.day >= this.seenDay && e.day < s.day).length;
     clear(this.button);
-    append(this.button, document.createTextNode(t('JOURNAL')));
+    append(this.button, document.createTextNode(t('JOURNAL')), keycap('J'));
     if (unread > 0 && !this.open) {
       this.badge.textContent = String(unread);
       append(this.button, this.badge);

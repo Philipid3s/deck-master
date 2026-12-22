@@ -26,12 +26,16 @@ import { Modal } from './modal';
 // ===========================================================================
 
 export class MissionModal {
-  private modal = new Modal(true);
+  private modal = new Modal(true, true);
 
   constructor(private api: GameApi, private onAccept: (id: string) => void) {}
 
   get root(): HTMLDivElement {
     return this.modal.root;
+  }
+
+  get isOpen(): boolean {
+    return this.modal.isOpen;
   }
 
   close(): void {
@@ -59,7 +63,7 @@ export class MissionModal {
       const progressRow = div('attr-row');
       append(
         progressRow,
-        span('attr-label', 'Progress'),
+        span('attr-label', t('Progress')),
         bar(state.mission.progress),
         span('attr-value', `${Math.round(state.mission.progress)}`),
       );

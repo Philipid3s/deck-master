@@ -277,6 +277,55 @@ await page.evaluate(() => {
   document.querySelectorAll('.overlay').forEach((o) => o.classList.add('hidden'));
 });
 
+// --- Commands and menus ---------------------------------------------------
+const openTitles = () =>
+  page.$$eval('.overlay:not(.hidden) .mt', (n) => n.map((x) => x.textContent.trim()));
+const expectOpen = async (what, wanted) => {
+  await new Promise((r) => setTimeout(r, 150));
+  const got = (await openTitles()).join(' + ');
+  if (wanted === null ? got !== '' : !got.startsWith(wanted)) {
+    problems.push(`${what}: expected ${wanted ?? 'nothing'} open, got "${got}"`);
+  }
+};
+// Every main menu has its key, goes straight to the next, and closes on it.
+for (const [key, title] of [
+  ['m', 'MISSION BOARD'],
+  ['a', 'AIR TASKING ORDER'],
+  ['c', 'COMMANDING OFFICER'],
+  ['d', 'CARRIER DEVELOPMENT'],
+  ['s', 'STAFF'],
+]) {
+  await page.keyboard.press(key);
+  await expectOpen(`key ${key}`, title);
+}
+// The bottom bar stays in reach under an open menu: a real click, not a
+// scripted one, so anything covering the button fails the run.
+await page.click('.bottombar [data-panel="missions"]');
+await expectOpen('bottom bar over an open menu', 'MISSION BOARD');
+await page.keyboard.press('m');
+await expectOpen('the same key again', null);
+
+// The roster finds people by name, and Escape works from the search box.
+await page.keyboard.press('s');
+await page.type('.overlay:not(.hidden) input[type=text]', crewPanel.split(' ').pop());
+const found = await page.$$eval('table.roster tbody tr', (n) => n.length);
+console.log(`  roster search for "${crewPanel.split(' ').pop()}" found ${found}`);
+if (found < 1 || found >= rows) problems.push(`roster search found ${found} of ${rows}`);
+await page.keyboard.press('Escape');
+await expectOpen('Escape in the search box', null);
+
+await page.keyboard.press('h');
+await expectOpen('key h', 'CONTROLS');
+await shot('27-controls');
+await page.keyboard.press('Escape');
+
+// Unanswered decisions are never given up by accident.
+await page.keyboard.press('Enter');
+await expectOpen('Enter over unanswered decisions', null);
+await page.click('.topbar .end-day');
+await expectOpen('one press of END DAY over unanswered decisions', null);
+await shot('28-end-day-asks');
+
 // --- Answer events and end the day ---------------------------------------
 let answered = 0;
 for (let i = 0; i < 5; i++) {
@@ -289,7 +338,9 @@ for (let i = 0; i < 5; i++) {
 console.log(`  answered ${answered} events`);
 if (answered === 0) problems.push('no event choices were clickable');
 
-await clickButton('END DAY');
+// By keyboard, right after a mouse click: the summary must open and stay.
+await page.keyboard.press('Enter');
+await new Promise((r) => setTimeout(r, 300));
 await page.waitForSelector('.overlay:not(.hidden) .modal', { timeout: 8000 });
 const summary = await text('.overlay:not(.hidden) .modal');
 if (!summary.includes('DAY 1 COMPLETE')) problems.push('daily summary did not appear');
@@ -353,11 +404,9 @@ await page.evaluate(() => {
 // Switch to French and confirm the chrome, the deck caption, the roster and
 // the event cards all re-render translated, without reloading.
 const beforeLang = await text('.topbar');
-await page.evaluate(() => {
-  const btns = [...document.querySelectorAll('.topbar .tempo-group button')];
-  const fr = btns.find((b) => b.textContent.trim() === 'FR');
-  if (fr) fr.click();
-});
+await clickButton('MENU', '.topbar');
+await clickButton('FRANÇAIS', '.gm-list:not(.hidden)');
+await page.keyboard.press('Escape');
 await new Promise((r) => setTimeout(r, 800));
 await shot('15-french-deck');
 
@@ -414,11 +463,9 @@ if (eventFr && /\b(Approve|Deny|Continue operations)\b/.test(eventFr)) {
 await shot('18-french-events');
 
 // Switch back to English and confirm it reverts.
-await page.evaluate(() => {
-  const btns = [...document.querySelectorAll('.topbar .tempo-group button')];
-  const en = btns.find((b) => b.textContent.trim() === 'EN');
-  if (en) en.click();
-});
+await clickButton('MENU', '.topbar');
+await clickButton('ENGLISH', '.gm-list:not(.hidden)');
+await page.keyboard.press('Escape');
 await new Promise((r) => setTimeout(r, 600));
 const backToEn = await text('.topbar');
 if (!backToEn.includes('TEMPO')) problems.push('switching back to English failed');

@@ -8,7 +8,7 @@ import { postDef } from '../data/posts';
 import { rank } from '../data/ranks';
 import { isAvailable, statusLabel } from '../core/crew';
 import { byPostFit, crewInPost, postFit, postStrength } from '../core/posts';
-import { append, button, clear, div, note, noteRaw, sectionTitle, span, statRow } from './dom';
+import { append, button, clear, div, note, noteRaw, pressable, sectionTitle, span, statRow } from './dom';
 import { t, tf } from '../i18n';
 
 /** As many candidates as the panel shows before it stops being a list. */
@@ -168,7 +168,7 @@ export class CrewPickerModal {
 
   private row(post: PostDef, c: CrewMember): HTMLTableRowElement {
     const fit = postFit(c, post);
-    const tr = document.createElement('tr');
+    const tr = pressable(document.createElement('tr'));
     tr.style.cursor = 'pointer';
 
     const td = (child: Node | string): HTMLTableCellElement => {

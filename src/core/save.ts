@@ -8,6 +8,8 @@ import { stationCrew } from './posts';
 
 const SLOT_KEY = 'deck-master.save';
 const AUTOSAVE_KEY = 'deck-master.autosave';
+/** Which of the two was written last, so CONTINUE picks up from there. */
+const LATEST_KEY = 'deck-master.latest';
 
 /**
  * The entire campaign is plain JSON (spec section 70) — there are no class
@@ -112,6 +114,7 @@ export function saveGame(state: GameState, slot: string = SLOT_KEY): boolean {
   if (!store) return false;
   try {
     store.setItem(slot, serialize(state));
+    store.setItem(LATEST_KEY, slot);
     return true;
   } catch {
     return false;
@@ -139,6 +142,21 @@ export function autosave(state: GameState): void {
 
 export function loadAutosave(): GameState | null {
   return loadGame(AUTOSAVE_KEY);
+}
+
+/**
+ * The campaign to continue: whichever of the manual save and the autosave
+ * was written last, or the other one if that is unreadable. Saves from
+ * before the order was recorded fall back to the later day.
+ */
+export function loadLatest(): GameState | null {
+  const manual = loadGame(SLOT_KEY);
+  const auto = loadGame(AUTOSAVE_KEY);
+  if (!manual || !auto) return manual ?? auto;
+  const latest = storage()?.getItem(LATEST_KEY);
+  if (latest === SLOT_KEY) return manual;
+  if (latest === AUTOSAVE_KEY) return auto;
+  return auto.day > manual.day ? auto : manual;
 }
 
 export { SLOT_KEY, AUTOSAVE_KEY };

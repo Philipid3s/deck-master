@@ -1,5 +1,6 @@
 import type { GameState } from '../core/types';
 import type { DeckView } from '../render/deckView';
+import type { PanelId } from './commands';
 import { append, button, clear, div } from './dom';
 import { t, tf } from '../i18n';
 
@@ -62,10 +63,7 @@ export class Tutorial {
     document.body.append(this.ring, this.card);
 
     const q = (sel: string) => () => document.querySelector(sel);
-    const navButton = (label: string) => () =>
-      [...document.querySelectorAll('.bottombar button')].find(
-        (b) => b.textContent?.trim() === t(label),
-      ) ?? null;
+    const navButton = (panel: PanelId) => q(`.bottombar [data-panel="${panel}"]`);
 
     this.steps = [
       {
@@ -99,14 +97,14 @@ export class Tutorial {
         title: 'TAKE AN OPERATION',
         body:
           'Open MISSIONS (M) and accept an operation. Work-ups are the gentlest start. The ship sails at once, and nothing can be brought aboard at sea.',
-        target: navButton('MISSIONS'),
+        target: navButton('missions'),
         done: () => this.host.state().mission !== null,
       },
       {
         title: 'THE AIR TASKING ORDER',
         body:
           'Open TASKING (A). Each airframe holds one duty, and only the duties the operation rewards make progress. AUTO-ASSIGN lays on a workable order; close the panel when you are happy with it.',
-        target: navButton('TASKING'),
+        target: navButton('tasking'),
         done: () => {
           if (this.host.taskingOpen()) this.taskingWasOpened = true;
           return this.taskingWasOpened && !this.host.taskingOpen();
@@ -116,13 +114,13 @@ export class Tutorial {
         title: 'END THE DAY',
         body:
           'Press END DAY. The ship resolves the day and reports back, including why readiness moved. Tired crews make mistakes: the WATCH BILL in the sidebar sets how each department rotates its people through rest.',
-        target: q('.topbar .btn.primary'),
+        target: q('.topbar .end-day'),
         done: () => this.host.state().day >= 2,
       },
       {
         title: 'YOUR ORDERS',
         body:
-          'Your orders are always here. Two successful operations win the deployment; morale, readiness and prestige on the last day earn the stars. Good hunting, Captain.',
+          'Your orders are always here. Two successful operations win the deployment; morale, readiness and prestige on the last day earn the stars. Press H at any time for every control. Good hunting, Captain.',
         target: () => document.querySelector('.panel-body .objective')?.closest('.panel') ?? null,
       },
     ];
@@ -210,22 +208,25 @@ export class Tutorial {
     this.ring.style.width = `${r.width + 8}px`;
     this.ring.style.height = `${r.height + 8}px`;
 
-    // A large target (the deck) gets the card inside its top; otherwise the
-    // card sits beside the target, on whichever side has room.
-    let left: number;
-    let top: number;
-    if (r.width > vw * 0.5 && r.height > vh * 0.4) {
-      left = r.left + (r.width - cw) / 2;
-      top = r.top + 70;
-    } else if (r.left > vw * 0.6) {
-      left = r.left - cw - 16;
-      top = r.top;
-    } else if (r.bottom + ch + 16 < vh) {
-      left = r.left;
+    // Beside the target on whichever side has room, so the card never hides
+    // what it asks the player to read. The inspection panel counts as part
+    // of a target it stands next to. Only the deck itself, which fills the
+    // screen, gets the card inside its top.
+    const panel = document.querySelector('.context.open')?.getBoundingClientRect();
+    const leftEdge = panel && r.left >= panel.right - 8 ? panel.left : r.left;
+    const beside = r.width < vw * 0.5;
+    let left = r.left;
+    let top = r.top;
+    if (r.top - ch - 14 >= 40) {
+      left = beside ? r.left : r.left + (r.width - cw) / 2;
+      top = r.top - ch - 14;
+    } else if (beside && leftEdge - cw - 16 >= 12) {
+      left = leftEdge - cw - 16;
+    } else if (r.bottom + ch + 14 <= vh - 12) {
       top = r.bottom + 14;
     } else {
-      left = r.left;
-      top = r.top - ch - 14;
+      left = r.left + (r.width - cw) / 2;
+      top = r.top + 70;
     }
     this.card.style.left = `${Math.max(12, Math.min(vw - cw - 12, left))}px`;
     this.card.style.top = `${Math.max(12, Math.min(vh - ch - 12, top))}px`;

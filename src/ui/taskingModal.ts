@@ -1,8 +1,9 @@
-import type { Aircraft, AircraftDuty, GameState } from '../core/types';
+import type { Aircraft, GameState } from '../core/types';
 import { mechanicHint } from './operationsView';
 import type { GameApi } from './api';
 import { Modal } from './modal';
-import { DUTIES, DUTIES_BY_ID, aircraftType, typeSuitability } from '../data/aircraft';
+import { dutyPicker } from './dutyPicker';
+import { DUTIES, DUTIES_BY_ID, aircraftType } from '../data/aircraft';
 import { missionDef } from '../data/missions';
 import { aircraftReadiness, aircraftStatusText, isMissionCapable, limitingSystem } from '../core/aircraft';
 import {
@@ -26,7 +27,7 @@ import {
 import { rank } from '../data/ranks';
 
 import { shortName } from '../data/names';
-import { append, bar, button, clear, div, note, noteRaw, sectionTitle, span, statRow } from './dom';
+import { append, bar, button, clear, div, note, noteRaw, pressable, sectionTitle, span, statRow } from './dom';
 import { t, tf, tnote } from '../i18n';
 
 /**
@@ -37,8 +38,13 @@ import { t, tf, tnote } from '../i18n';
  * contribution each line makes against what the mission actually needs.
  */
 export class TaskingModal {
-  private modal = new Modal(true);
+  private modal = new Modal(true, true);
   private sortBy: 'tail' | 'type' | 'readiness' | 'duty' = 'duty';
+  /**
+   * The table's order, kept while duties are handed out: sorted by duty, a
+   * row would otherwise jump away from the cursor the moment it is clicked.
+   */
+  private order: string[] | null = null;
 
   constructor(private api: GameApi) {}
 
@@ -51,6 +57,7 @@ export class TaskingModal {
   }
 
   open(): void {
+    this.order = null;
     this.modal.open('AIR TASKING ORDER');
     this.render();
   }
@@ -60,14 +67,20 @@ export class TaskingModal {
   }
 
   render(): void {
-    if (!this.modal.isOpen) return;
+    if (this.modal.isOpen) this.modal.redraw(() => this.draw());
+  }
+
+  private draw(): void {
     const state = this.api.state();
     clear(this.modal.body);
     clear(this.modal.foot);
 
+    // The table is where the orders are given, so it comes before the
+    // long description of every duty.
     this.renderSummary(state);
-    this.renderDutyBoard(state);
+    this.renderDutyStrip(state);
     this.renderAircraftTable(state);
+    this.renderDutyBoard(state);
 
     const actions = div('btn-row');
     // On the passage out the choice is rehearse or rest, so it gets its
@@ -77,6 +90,7 @@ export class TaskingModal {
         actions,
         button('WORK-UPS ON PASSAGE', 'primary', () => {
           const n = trainOnPassage(state);
+          this.order = null;
           this.api.toast(tf('{n} airframes tasked to work-up training', { n }));
           this.api.refresh();
           this.render();
@@ -87,6 +101,7 @@ export class TaskingModal {
       actions,
       button('AUTO-ASSIGN', state.status === 'outbound' ? '' : 'primary', () => {
         autoAssign(state);
+        this.order = null;
         this.api.refresh();
         this.render();
       }),
@@ -237,11 +252,33 @@ export class TaskingModal {
     }
   }
 
+  /** Every duty at a glance: how many are on it, and what it is worth today. */
+  private renderDutyStrip(state: GameState): void {
+    const tasking = computeTasking(state);
+    const def = state.mission ? missionDef(state.mission.defId) : null;
+    const strip = div('duty-strip');
+    for (const duty of DUTIES) {
+      const line = tasking.lines.find((l) => l.duty === duty.id)!;
+      const weight = duty.flies ? (def?.dutyWeights[duty.id] ?? 0) : 0;
+      const chip = div(`duty-chip${line.assigned > 0 ? '' : ' none'}`);
+      chip.style.borderTopColor = duty.color;
+      chip.title = `${t(duty.name)} — ${t(duty.description)}`;
+      append(
+        chip,
+        span('dc-name', t(duty.short, 'duty')),
+        span('dc-count', String(line.assigned)),
+        weight > 0 ? span('dc-weight', `×${weight.toFixed(2)}`) : null,
+      );
+      append(strip, chip);
+    }
+    append(this.modal.body, strip);
+  }
+
   private renderDutyBoard(state: GameState): void {
     const tasking = computeTasking(state);
     const def = state.mission ? missionDef(state.mission.defId) : null;
 
-    append(this.modal.body, sectionTitle('DUTY BOARD'));
+    append(this.modal.body, sectionTitle('WHAT EACH DUTY DOES'));
     const cards = div('cards');
     cards.style.gridTemplateColumns = 'repeat(auto-fit, minmax(210px, 1fr))';
 
@@ -306,12 +343,10 @@ export class TaskingModal {
   }
 
   private renderAircraftTable(state: GameState): void {
-    const def = state.mission ? missionDef(state.mission.defId) : null;
-
-    append(this.modal.body, sectionTitle(`AIR WING — ${state.aircraft.length}`));
+    append(this.modal.body, sectionTitle(`${t('AIR WING')} — ${state.aircraft.length}`));
     append(
       this.modal.body,
-      note('Click a duty to assign it. A greyed duty is one this airframe cannot usefully fly.'),
+      note('Click a duty to assign it. Green helps today’s operation; greyed is out of reach — hover to see why.'),
     );
 
     const sorted = state.aircraft.slice().sort((a, b) => {
@@ -320,6 +355,9 @@ export class TaskingModal {
       if (this.sortBy === 'duty') return a.duty.localeCompare(b.duty) || a.tail.localeCompare(b.tail);
       return a.tail.localeCompare(b.tail);
     });
+    const kept = this.order;
+    if (kept) sorted.sort((a, b) => kept.indexOf(a.id) - kept.indexOf(b.id));
+    this.order = sorted.map((a) => a.id);
 
     const table = document.createElement('table');
     table.className = 'roster tasking';
@@ -333,9 +371,11 @@ export class TaskingModal {
       ['DUTY', 'duty'],
     ] as [string, typeof this.sortBy][]) {
       const th = document.createElement('th');
-      th.textContent = t(label);
-      th.addEventListener('click', () => {
+      const down = key === 'readiness';
+      th.textContent = t(label) + (this.sortBy === key ? (down ? ' ▼' : ' ▲') : '');
+      pressable(th).addEventListener('click', () => {
         this.sortBy = key;
+        this.order = null;
         this.render();
       });
       hrow.appendChild(th);
@@ -352,7 +392,7 @@ export class TaskingModal {
 
     const tbody = document.createElement('tbody');
     for (const a of sorted) {
-      tbody.appendChild(this.aircraftRow(state, a, def));
+      tbody.appendChild(this.aircraftRow(state, a));
     }
     table.appendChild(tbody);
     append(this.modal.body, table);
@@ -361,7 +401,6 @@ export class TaskingModal {
   private aircraftRow(
     state: GameState,
     a: Aircraft,
-    def: ReturnType<typeof missionDef> | null,
   ): HTMLTableRowElement {
     const tr = document.createElement('tr');
     const type = aircraftType(a.typeId);
@@ -369,7 +408,9 @@ export class TaskingModal {
 
     const tdTail = document.createElement('td');
     tdTail.textContent = `#${a.tail}`;
-    tdTail.style.cursor = 'pointer';
+    tdTail.className = 'link';
+    tdTail.title = t('Close this and inspect the aircraft');
+    pressable(tdTail);
     tdTail.addEventListener('click', () => {
       this.modal.close();
       this.api.openContext({ kind: 'aircraft', id: a.id });
@@ -418,34 +459,12 @@ export class TaskingModal {
 
     // Duty picker: one small button per duty, greyed where useless.
     const tdAssign = document.createElement('td');
-    const group = div('duty-picker');
-    for (const duty of DUTIES) {
-      const b = document.createElement('button');
-      b.className = 'duty-btn';
-      b.textContent = t(duty.short, 'duty');
-      b.title = t(duty.name);
-
-      const usable = this.dutyUsable(a, duty.id, capable);
-      const contributes = def && duty.flies ? (def.dutyWeights[duty.id] ?? 0) > 0 : false;
-
-      if (a.duty === duty.id) {
-        b.classList.add('active');
-        b.style.background = duty.color;
-      } else if (!usable) {
-        b.classList.add('unusable');
-      } else if (contributes && typeSuitability(a.typeId, duty.id) > 0) {
-        b.classList.add('useful');
-      }
-
-      b.disabled = !usable;
-      b.addEventListener('click', () => {
-        setDuty(state, a.id, duty.id);
+    tdAssign.appendChild(
+      dutyPicker(state, a, () => {
         this.api.refresh();
         this.render();
-      });
-      group.appendChild(b);
-    }
-    tdAssign.appendChild(group);
+      }),
+    );
     tr.appendChild(tdAssign);
 
     return tr;
@@ -495,18 +514,11 @@ export class TaskingModal {
     }
 
     td.appendChild(wrap);
-    td.style.cursor = 'pointer';
+    td.className = 'link';
+    pressable(td);
     td.title = t('Click to set who flies this airframe');
     td.addEventListener('click', () => this.api.openAircrewPicker(a.id));
     return td;
-  }
-
-  /** A duty is unusable if the airframe physically cannot perform it. */
-  private dutyUsable(a: Aircraft, duty: AircraftDuty, capable: boolean): boolean {
-    const def = DUTIES_BY_ID[duty];
-    if (!def.flies) return true;
-    if (!capable) return false;
-    return typeSuitability(a.typeId, duty) > 0;
   }
 }
 
